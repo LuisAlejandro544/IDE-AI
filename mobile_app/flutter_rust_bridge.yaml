@@ -1,0 +1,6 @@
+# Configuración del generador de puentes FFI flutter_rust_bridge v2.13.0.
+# Indica dónde residen los módulos Rust expuestos a Dart y dónde generar el código Dart.
+rust_input: crate::api
+rust_root: rust/
+dart_output: lib/src/rust
+c_output: ios/Runner/frb_generated.h
