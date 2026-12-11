@@ -1,6 +1,6 @@
 // Modelos de datos en memoria para la interfaz Flutter de AmberCode IDE.
 // Separa las estructuras de configuración del usuario, pestañas abiertas del editor,
-// mensajes del chat AI y registros de la consola web.
+// historial del chat AI con trazas de herramientas, terminal Linux y registros de consola web.
 
 import '../src/rust/api/models.dart';
 
@@ -8,7 +8,7 @@ import '../src/rust/api/models.dart';
 enum HubTab { projects, settings }
 
 /// Pestañas disponibles al entrar dentro de un proyecto.
-enum ProjectWorkspaceTab { editor, aiStudio, preview }
+enum ProjectWorkspaceTab { editor, aiStudio, terminal, preview }
 
 /// Configuración de API Key propia del usuario y proveedor AI seleccionado.
 class UserAiSettings {
@@ -107,11 +107,38 @@ class ConsoleLogEntry {
   });
 }
 
-/// Mensaje en el historial de AI Studio, incluyendo archivos propuestos para aplicar.
+/// Entrada de historial en la pantalla de Terminal Linux.
+class TerminalOutputEntry {
+  final String command;
+  final String stdout;
+  final String stderr;
+  final int exitCode;
+  final bool timedOut;
+  final int durationMs;
+  final DateTime timestamp;
+
+  const TerminalOutputEntry({
+    required this.command,
+    required this.stdout,
+    required this.stderr,
+    required this.exitCode,
+    required this.timedOut,
+    required this.durationMs,
+    required this.timestamp,
+  });
+}
+
+/// Mensaje en el historial de AI Studio, incluyendo herramientas ejecutadas, alertas y snapshot.
 class AiChatTurn {
   final bool isUser;
   final String text;
   final List<ProposedFileChange> proposedFiles;
+  final List<AiToolCallLog> toolLogs;
+  final List<String> touchedFiles;
+  final List<SecurityFinding> securityWarnings;
+  final String? snapshotId;
+  final String? suggestedPreviewUrl;
+  final bool snapshotRestored;
   final bool applied;
   final bool isError;
   final DateTime timestamp;
@@ -120,16 +147,31 @@ class AiChatTurn {
     required this.isUser,
     required this.text,
     this.proposedFiles = const [],
+    this.toolLogs = const [],
+    this.touchedFiles = const [],
+    this.securityWarnings = const [],
+    this.snapshotId,
+    this.suggestedPreviewUrl,
+    this.snapshotRestored = false,
     this.applied = false,
     this.isError = false,
     required this.timestamp,
   });
 
-  AiChatTurn copyWith({bool? applied}) {
+  AiChatTurn copyWith({
+    bool? applied,
+    bool? snapshotRestored,
+  }) {
     return AiChatTurn(
       isUser: isUser,
       text: text,
       proposedFiles: proposedFiles,
+      toolLogs: toolLogs,
+      touchedFiles: touchedFiles,
+      securityWarnings: securityWarnings,
+      snapshotId: snapshotId,
+      suggestedPreviewUrl: suggestedPreviewUrl,
+      snapshotRestored: snapshotRestored ?? this.snapshotRestored,
       applied: applied ?? this.applied,
       isError: isError,
       timestamp: timestamp,

@@ -6,7 +6,8 @@
 # 3. Genera los puentes FFI entre Rust y Dart (`flutter_rust_bridge_codegen generate`).
 # 4. Descarga crates, verifica y ejecuta las pruebas unitarias de Rust (`rust_unit_tests.sh`).
 # 5. Ejecuta análisis estático y pruebas unitarias en Flutter (`flutter analyze`, `flutter test`).
-# 6. Prepara Gradle Wrapper y compila los APKs Debug separados para `armeabi-v7a` y `arm64-v8a` (omitiendo x86/x86_64).
+# 6. Prepara el entorno Linux embebido PRoot + Alpine ARM32/ARM64 (`setup_linux_env.sh`).
+# 7. Prepara Gradle Wrapper y compila los APKs Debug separados para `armeabi-v7a` y `arm64-v8a` (omitiendo x86/x86_64).
 
 set -euo pipefail
 
@@ -20,23 +21,26 @@ if ! command -v flutter_rust_bridge_codegen >/dev/null 2>&1; then
   cargo binstall --no-confirm flutter_rust_bridge_codegen@2.13.0
 fi
 
-echo "==> [1/6] Descargando dependencias de Flutter y Dart"
+echo "==> [1/7] Descargando dependencias de Flutter y Dart"
 flutter pub get
 
-echo "==> [2/6] Generando puentes FFI Flutter <-> Rust"
+echo "==> [2/7] Generando puentes FFI Flutter <-> Rust"
 flutter_rust_bridge_codegen generate
 
-echo "==> [3/6] Descargando crates, verificando y testeando motor Rust"
+echo "==> [3/7] Descargando crates, verificando y testeando motor Rust"
 bash "${SCRIPT_DIR}/rust_unit_tests.sh"
 
-echo "==> [4/6] Analizando y ejecutando pruebas unitarias de Flutter"
+echo "==> [4/7] Analizando y ejecutando pruebas unitarias de Flutter"
 flutter analyze
 flutter test
 
-echo "==> [5/6] Preparando entorno Android Gradle"
+echo "==> [5/7] Preparando entorno Linux (PRoot + Alpine ARM 32 y 64 bits)"
+bash "${SCRIPT_DIR}/setup_linux_env.sh"
+
+echo "==> [6/7] Preparando entorno Android Gradle"
 bash "${SCRIPT_DIR}/prepare_android_gradle.sh"
 
-echo "==> [6/6] Compilando APKs Debug divididos (ARM 32 y 64 bits, sin arquitecturas de PC)"
+echo "==> [7/7] Compilando APKs Debug divididos (ARM 32 y 64 bits, sin arquitecturas de PC)"
 rm -rf "${APP_ROOT}/android/app/src/main/jniLibs/x86" "${APP_ROOT}/android/app/src/main/jniLibs/x86_64"
 flutter build apk --debug --split-per-abi --target-platform android-arm,android-arm64
 

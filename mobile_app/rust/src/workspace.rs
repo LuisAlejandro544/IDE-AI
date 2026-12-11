@@ -84,11 +84,11 @@ pub fn detect_language(path: &str) -> String {
     let lower = path.to_ascii_lowercase();
     if lower.ends_with(".html") || lower.ends_with(".htm") {
         "html".to_string()
-    } else if lower.ends_with(".css") {
+    } else if lower.ends_with(".css") || lower.ends_with(".scss") {
         "css".to_string()
-    } else if lower.ends_with(".js") || lower.ends_with(".mjs") {
+    } else if lower.ends_with(".js") || lower.ends_with(".mjs") || lower.ends_with(".jsx") {
         "javascript".to_string()
-    } else if lower.ends_with(".ts") {
+    } else if lower.ends_with(".ts") || lower.ends_with(".tsx") {
         "typescript".to_string()
     } else if lower.ends_with(".json") {
         "json".to_string()
@@ -96,6 +96,16 @@ pub fn detect_language(path: &str) -> String {
         "svg".to_string()
     } else if lower.ends_with(".md") {
         "markdown".to_string()
+    } else if lower.ends_with(".py") {
+        "python".to_string()
+    } else if lower.ends_with(".sh") || lower.ends_with(".bash") {
+        "shell".to_string()
+    } else if lower.ends_with(".rs") {
+        "rust".to_string()
+    } else if lower.ends_with(".yaml") || lower.ends_with(".yml") || lower.ends_with(".toml") {
+        "yaml".to_string()
+    } else if lower.ends_with(".sql") {
+        "sql".to_string()
     } else {
         "plaintext".to_string()
     }
@@ -364,6 +374,17 @@ pub fn load_project_context_files(
 
     for node in nodes {
         if node.is_dir || node.size_bytes > 65_536 {
+            continue;
+        }
+        let lower = node.relative_path.to_ascii_lowercase();
+        if lower.starts_with("node_modules/")
+            || lower.contains("/node_modules/")
+            || lower.starts_with(".git/")
+            || lower.starts_with("dist/")
+            || lower.starts_with("build/")
+            || lower.starts_with("target/")
+            || lower.starts_with("__pycache__/")
+        {
             continue;
         }
         if let Ok(content) = read_file(project_dir, &node.relative_path) {

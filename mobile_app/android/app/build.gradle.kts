@@ -36,6 +36,14 @@ android {
             isShrinkResources = false
         }
     }
+
+    packaging {
+        jniLibs {
+            // Necesario para que Android extraiga libproot.so, libproot_loader.so y libtalloc.so
+            // en nativeLibraryDir con permiso de ejecución en Android 10+ (W^X).
+            useLegacyPackaging = true
+        }
+    }
 }
 
 kotlin {

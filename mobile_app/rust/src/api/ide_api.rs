@@ -4,13 +4,25 @@
 
 use std::path::PathBuf;
 
-use crate::ai_agent::{apply_proposed_changes, execute_ai_request};
+use crate::ai_agent::{
+    apply_proposed_changes, execute_ai_request, resolve_ai_security_approval,
+};
 use crate::analyzer::{diagnose_code, highlight_code};
 use crate::api::models::{
-    AiCodingRequest, AiCodingResponse, CodeDiagnostic, FileNode, ProjectSummary,
-    ProposedFileChange, TokenSpan, WebTemplateKind,
+    AiCodingRequest, AiCodingResponse, CodeDiagnostic, FileNode, LinuxBackgroundServer,
+    LinuxCommandResult, LinuxStatus, ProjectSummary, ProposedFileChange, SecurityScanReport,
+    SnapshotSummary, TokenSpan, WebTemplateKind,
+};
+use crate::linux_env::{
+    configure_linux_runtime, get_linux_status, install_alpine_rootfs_from_tarball,
+    list_linux_background_servers, read_linux_server_logs, run_linux_command,
+    start_linux_background_server, stop_linux_background_server,
 };
 use crate::preview_server::start_or_update_preview_server;
+use crate::security_shield::scan_project_security;
+use crate::snapshots::{
+    create_project_snapshot, list_project_snapshots, restore_project_snapshot,
+};
 use crate::workspace::{
     create_folder, create_project, delete_entry, delete_project, list_project_files,
     list_projects, read_file, rename_entry, write_file,
@@ -91,9 +103,81 @@ pub fn run_ai_coding_request_cmd(request: AiCodingRequest) -> Result<AiCodingRes
     execute_ai_request(request).map_err(|e| e.to_string())
 }
 
+pub fn resolve_ai_security_approval_cmd(
+    approval_id: String,
+    approved: bool,
+) -> Result<AiCodingResponse, String> {
+    resolve_ai_security_approval(approval_id, approved).map_err(|e| e.to_string())
+}
+
+pub fn scan_project_security_cmd(project_dir: String) -> Result<SecurityScanReport, String> {
+    scan_project_security(&PathBuf::from(project_dir)).map_err(|e| e.to_string())
+}
+
 pub fn apply_ai_file_changes_cmd(
     project_dir: String,
     changes: Vec<ProposedFileChange>,
 ) -> Result<u32, String> {
     apply_proposed_changes(&project_dir, &changes).map_err(|e| e.to_string())
+}
+
+pub fn configure_linux_runtime_cmd(
+    native_lib_dir: String,
+    files_dir: String,
+    is_64_bit: bool,
+) -> LinuxStatus {
+    configure_linux_runtime(native_lib_dir, files_dir, is_64_bit);
+    get_linux_status()
+}
+
+pub fn get_linux_status_cmd() -> LinuxStatus {
+    get_linux_status()
+}
+
+pub fn install_linux_rootfs_cmd(files_dir: String, tarball_path: String) -> Result<LinuxStatus, String> {
+    install_alpine_rootfs_from_tarball(&PathBuf::from(files_dir), &PathBuf::from(tarball_path))
+        .map_err(|e| e.to_string())?;
+    Ok(get_linux_status())
+}
+
+pub fn run_linux_command_cmd(
+    project_dir: String,
+    command: String,
+    timeout_secs: u32,
+) -> Result<LinuxCommandResult, String> {
+    run_linux_command(&PathBuf::from(project_dir), &command, timeout_secs)
+        .map_err(|e| e.to_string())
+}
+
+pub fn start_linux_server_cmd(
+    project_dir: String,
+    command: String,
+    port: u32,
+) -> Result<LinuxBackgroundServer, String> {
+    start_linux_background_server(&PathBuf::from(project_dir), &command, port)
+        .map_err(|e| e.to_string())
+}
+
+pub fn list_linux_servers_cmd() -> Vec<LinuxBackgroundServer> {
+    list_linux_background_servers()
+}
+
+pub fn stop_linux_server_cmd(server_id: String) -> Result<(), String> {
+    stop_linux_background_server(&server_id).map_err(|e| e.to_string())
+}
+
+pub fn read_linux_server_logs_cmd(server_id: String) -> Result<String, String> {
+    read_linux_server_logs(&server_id).map_err(|e| e.to_string())
+}
+
+pub fn create_snapshot_cmd(project_dir: String, label: String) -> Result<SnapshotSummary, String> {
+    create_project_snapshot(&PathBuf::from(project_dir), &label).map_err(|e| e.to_string())
+}
+
+pub fn list_snapshots_cmd(project_dir: String) -> Result<Vec<SnapshotSummary>, String> {
+    list_project_snapshots(&PathBuf::from(project_dir)).map_err(|e| e.to_string())
+}
+
+pub fn restore_snapshot_cmd(project_dir: String, snapshot_id: String) -> Result<u32, String> {
+    restore_project_snapshot(&PathBuf::from(project_dir), &snapshot_id).map_err(|e| e.to_string())
 }

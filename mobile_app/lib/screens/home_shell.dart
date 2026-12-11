@@ -1,6 +1,6 @@
 // Shell principal `HomeShell`: Gestiona dos niveles de navegación independientes:
 // 1. Pantalla principal (Hub): solo `Proyectos` y `Ajustes`.
-// 2. Dentro de un proyecto: solo `Editor`, `AI Studio` y `Preview` (con botón atrás y PopScope).
+// 2. Dentro de un proyecto: `Editor`, `AI Studio`, `Linux` (Terminal) y `Preview` (con botón atrás).
 
 import 'package:material_ui/material_ui.dart';
 import '../models/ide_models.dart';
@@ -11,6 +11,7 @@ import 'editor_screen.dart';
 import 'preview_screen.dart';
 import 'projects_screen.dart';
 import 'settings_screen.dart';
+import 'terminal_screen.dart';
 
 class HomeShell extends StatelessWidget {
   final IdeController controller;
@@ -56,6 +57,7 @@ class HomeShell extends StatelessWidget {
                     children: [
                       EditorScreen(controller: controller),
                       AiStudioScreen(controller: controller),
+                      TerminalScreen(controller: controller),
                       PreviewScreen(controller: controller),
                     ],
                   ),
@@ -82,6 +84,14 @@ class HomeShell extends StatelessWidget {
                           color: ApothecaryColors.emerald,
                         ),
                         label: 'AI Studio',
+                      ),
+                      NavigationDestination(
+                        icon: Icon(Icons.terminal_rounded),
+                        selectedIcon: Icon(
+                          Icons.terminal_rounded,
+                          color: ApothecaryColors.amber,
+                        ),
+                        label: 'Linux',
                       ),
                       NavigationDestination(
                         icon: Icon(Icons.play_circle_outline_rounded),

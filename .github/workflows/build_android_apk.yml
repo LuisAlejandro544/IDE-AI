@@ -84,6 +84,17 @@ jobs:
         with:
           tool: cargo-ndk,cargo-binstall,cargo-expand
 
+      - name: Cache Linux PRoot & Alpine minirootfs assets
+        uses: actions/cache@v5
+        with:
+          path: |
+            mobile_app/android/app/src/main/jniLibs/arm64-v8a/libproot*
+            mobile_app/android/app/src/main/jniLibs/arm64-v8a/libtalloc*
+            mobile_app/android/app/src/main/jniLibs/armeabi-v7a/libproot*
+            mobile_app/android/app/src/main/jniLibs/armeabi-v7a/libtalloc*
+            mobile_app/assets/linux/alpine-minirootfs-*.tar.gz
+          key: linux-proot-alpine-${{ runner.os }}-v1
+
       - name: Run split Debug APK build script (ARM 32 & 64 bit)
         run: bash scripts/build_debug_apk.sh
 

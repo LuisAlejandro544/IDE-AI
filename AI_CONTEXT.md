@@ -6,36 +6,47 @@ Este documento resume las decisiones arquitectónicas, restricciones de platafor
 
 ## 1. Propósito del Sistema
 
-AmberCode es un **entorno de desarrollo móvil impulsado por AI** (similar en concepto a los IDEs con AI de PC), enfocado inicialmente en que tanto el usuario como la AI puedan programar **aplicaciones web** (`HTML`, `CSS`, `JavaScript`, `JSON`, `SVG`) directamente desde un teléfono Android.
+AmberCode es un **entorno de desarrollo móvil de código abierto impulsado por AI**, con **entorno Linux real embebido (Alpine + PRoot)**, enfocado en que tanto el usuario como la AI puedan programar aplicaciones web, scripts (`Python`, `Node.js`, `Shell`, `Rust`) y servidores locales directamente desde un teléfono Android.
 
 ---
 
 ## 2. Arquitectura Híbrida: Flutter (UI) + Rust (Núcleo)
 
-La lógica crítica del IDE **no** vive en Dart ni en Kotlin de respaldo; se implementa de forma real en Rust y se expone mediante `flutter_rust_bridge` (`2.13.0`):
+La lógica crítica del IDE reside en Rust y se expone mediante `flutter_rust_bridge` (`2.13.0`):
 
 1. **Almacenamiento y Workspaces (`workspace.rs`)**:
-   - Opera sobre el directorio privado de documentos de la app (`ambercode_workspaces`).
-   - Sanitiza todas las rutas relativas (`sanitize_relative_path`) para bloquear *path traversal* (`..`).
-2. **Análisis y Coloreado (`analyzer.rs`)**:
-   - Tokeniza código fuente devolviendo rangos UTF-16 exactos para `TextSpan` de Flutter mediante llamadas FFI síncronas (`#[frb(sync)]`), evitando congelar la UI.
-3. **Servidor de Vista Previa (`preview_server.rs`)**:
-   - Levanta un servidor HTTP asíncrono con `tokio` en `127.0.0.1:<puerto_efímero>`.
-   - Sirve archivos estáticos con `Cache-Control: no-store` e inyecta en HTML un puente ligero (`window.AmberConsole`) para reenviar `console.log`, `warn`, `error` y `window.onerror` hacia `webview_flutter`.
-4. **Agente AI (`ai_agent.rs`)**:
-   - Realiza peticiones HTTPS directas usando `reqwest` + `rustls` (con proveedor `ring` para compilar limpiamente con NDK sin depender de OpenSSL en C).
+   - Opera sobre `ambercode_workspaces`, sanitizando todas las rutas (`sanitize_relative_path`) para bloquear *path traversal* (`..`) y omitiendo carpetas pesadas (`node_modules`, `.git`, `dist`, `target`, `__pycache__`) al listar contexto.
+2. **Edición por Líneas y Snapshots (`snapshots.rs`)**:
+   - Lectura con numeración y rangos (`read_file_with_lines`), edición exacta por rango de líneas (`edit_file_exact_lines`) y **Cápsula del Tiempo** en `.ambercode_snapshots/` con restauración atómica.
+3. **Entorno Linux Real (`linux_env.rs`)**:
+   - Descomprime `alpine-minirootfs` en `filesDir/linux_rootfs` con `flate2` + `tar` puros en Rust, configura `/etc/resolv.conf` y `/etc/apk/repositories`.
+   - Ejecuta comandos y servidores dev en segundo plano vía `libproot.so` montando el proyecto en `/workspace`, con límite de salida (64 KB por flujo) y *timeout* configurable.
+4. **Análisis y Coloreado (`analyzer.rs`)**:
+   - Tokeniza código fuente devolviendo rangos UTF-16 exactos para `TextSpan` mediante llamadas síncronas (`#[frb(sync)]`).
+5. **Servidor de Vista Previa (`preview_server.rs`)**:
+   - Levanta un servidor HTTP asíncrono con `tokio` en `127.0.0.1:<puerto_efímero>` con `Cache-Control: no-store` e inyección de `window.AmberConsole`.
+6. **Agente AI (`ai_agent.rs`)**:
+   - Realiza peticiones HTTPS con `reqwest` + `rustls` (`ring`) implementando un bucle multi-paso pausable de hasta 10 rondas con 8 herramientas reales para Gemini REST y OpenAI-compatible.
+7. **Escudo Antimalware (`security_shield.rs`)**:
+   - Integra Firewall de comandos, `--ignore-scripts` en cuarentena (`.ambercode_quarantine/`), consulta por lotes a **OSV.dev (`OpenSSF Malicious Packages`)** y escáner local **`yara-x`** (`64-bit`) / `aho-corasick` + `regex` (`32-bit`) sobre código fuente y paquetes `.whl`/`.tar.gz`.
 
 ---
 
-## 3. Modelo BYOK (API Key del Usuario)
+## 3. Entorno Linux sin Root y Restricciones W^X de Android 10+
+
+- **Empaquetado ejecutable**: Android 10+ (`targetSdk >= 29`) impide ejecutar binarios extraídos en carpetas escribibles (`filesDir`). Por ello, `mobile_app/scripts/setup_linux_env.sh` descarga `proot` + `libtalloc` de Termux para `arm64-v8a` y `armeabi-v7a`, parchea la cadena ELF `libtalloc.so.2\0` -> `libtalloc.so\0\0\0` (misma longitud de 15 bytes para no alterar alineación de 16 KB) y los empaqueta en `jniLibs/` con `android:packaging.jniLibs.useLegacyPackaging = true`.
+- **Puente Android (`MainActivity.kt`)**: Expone `MethodChannel("com.ambercode.ide/runtime")` (`getRuntimeInfo`) para informar a Rust las rutas exactas `nativeLibraryDir`, `filesDir` y arquitectura (`is64Bit`).
+
+---
+
+## 4. Modelo BYOK (API Key del Usuario)
 
 - La app **no incluye claves compartidas ni backend propio** para AI.
-- El usuario introduce su propia API Key en la pantalla **Ajustes**, la cual se almacena cifrada en el dispositivo mediante `flutter_secure_storage` v11 (`AndroidOptions()` con RSA OAEP + AES-GCM en Android Keystore, `minSdk >= 23`).
-- Todo costo de tokens recae directamente en la cuenta del proveedor elegido por el usuario.
+- La API Key del usuario se cifra en el teléfono con `flutter_secure_storage` v11 (Android Keystore).
 
 ---
 
-## 4. Sistema Visual (*Apothecary Forge*)
+## 5. Sistema Visual (*Apothecary Forge*)
 
 Restricción explícita de diseño: **no utilizar colores azules, morados ni tonos apagados**.
 
@@ -48,20 +59,19 @@ Restricción explícita de diseño: **no utilizar colores azules, morados ni ton
 - **Acciones / Funciones / Errores**: `#FF6B5B` (Coral)
 - **Constantes / Números**: `#E5C158` (Miel dorada)
 
-La navegación está separada en dos niveles: pantalla principal (**Proyectos** y **Ajustes**) y espacio de trabajo al entrar a un proyecto (**Editor**, **AI Studio** y **Preview**, con botón atrás para volver a Proyectos), apoyada por modales puntuales (Explorador de archivos, Diagnósticos, Nuevo Proyecto, Vista previa de archivo AI).
+La navegación está separada en dos niveles: Hub principal (**Proyectos** y **Ajustes**) y espacio de trabajo al entrar a un proyecto (**Editor**, **AI Studio**, **Linux** y **Preview**, con botón atrás para volver a Proyectos), apoyada por modales puntuales (`FileExplorerSheet`, `NewProjectModal`, `SnapshotSheet`, `SecurityApprovalSheet`, visor de herramientas y servidores).
 
 ---
 
-## 5. Compilación Android y Flujo sin PC
+## 6. Compilación Android y Flujo sin PC
 
 - **Arquitecturas móviles soportadas (32 y 64 bits ARM)**: `armeabi-v7a` y `arm64-v8a` (se omiten `x86` y `x86_64`).
-- **Integración Gradle**: `android/app/build.gradle.kts` registra la tarea `buildRustNdk` en `preBuild` ejecutando `cargo ndk` para compilar `librust_lib_ambercode.so` para `armeabi-v7a` y `arm64-v8a`, y Flutter genera 2 APKs divididos por ABI (`--split-per-abi`).
-- **Red local segura**: `network_security_config.xml` permite tráfico HTTP sin TLS únicamente hacia `127.0.0.1` y `localhost` para la vista previa local, manteniendo HTTPS obligatorio para cualquier API externa.
-- **Distribución**: Orientado a instalación directa de APK o tiendas de terceros (como Uptodown), compilado automáticamente en GitHub Actions mediante `mobile_app/scripts/*.sh` en dos artefactos separados (64 bits y 32 bits).
+- **Integración Gradle**: `android/app/build.gradle.kts` vincula `buildRustNdk` a `preBuild` generando `librust_lib_ambercode.so` para ambos ABIs ARM y Flutter produce 2 APKs divididos (`--split-per-abi`).
+- **Red local segura**: `network_security_config.xml` permite tráfico HTTP local únicamente hacia `127.0.0.1` y `localhost`.
 
 ---
 
-## 6. Licencias y Cumplimiento Legal
+## 7. Licencias y Código Abierto
 
-- Todas las dependencias en `Cargo.toml` y `pubspec.yaml` utilizan licencias permisivas (`MIT`, `Apache-2.0`, `BSD-3-Clause`).
+- **AmberCode IDE es software de código abierto**, lo que habilita distribuir el entorno **PRoot** (`GPLv2+`) y **Alpine Linux / BusyBox** (`GPLv2`) junto a dependencias Rust/Dart permisivas (`MIT`, `Apache-2.0`, `BSD-3-Clause` como `yara-x`).
 - Se evita incluir marcas registradas protegidas en nombres de archivos, identificadores o branding de la aplicación.

@@ -1,12 +1,14 @@
-// Pantalla 3 `AiStudioScreen`: Asistente de programación web con AI usando la API Key
-// propia del usuario. Muestra el historial de conversación, archivos generados por la AI,
-// vista previa emergente de código propuesto y botón directo para aplicar los cambios al proyecto.
+// Pantalla 3 `AiStudioScreen`: Asistente de programación autónomo con herramientas reales
+// (ver estructura, leer/crear/editar líneas exactas/eliminar archivos, terminal Alpine Linux,
+// consola Preview y servidores dev) + Cápsula del Tiempo para revertir cambios con un toque.
 
 import 'package:material_ui/material_ui.dart';
 import '../models/ide_models.dart';
 import '../services/ide_controller.dart';
 import '../src/rust/api/models.dart';
 import '../theme/apothecary_theme.dart';
+import '../widgets/security_approval_sheet.dart';
+import '../widgets/snapshot_sheet.dart';
 
 class AiStudioScreen extends StatefulWidget {
   final IdeController controller;
@@ -19,27 +21,156 @@ class AiStudioScreen extends StatefulWidget {
 
 class _AiStudioScreenState extends State<AiStudioScreen> {
   final TextEditingController _promptController = TextEditingController();
+  bool _includeConsole = true;
+  String? _handledApprovalId;
+  bool _isSecurityModalOpen = false;
 
   static const List<String> _quickPrompts = [
-    'Crea una calculadora moderna con botones grandes para móvil',
+    'Inspecciona la estructura del proyecto y dime qué mejoras necesita',
+    'Crea un servidor Node.js o Python en Linux y pruébalo en Preview',
     'Mejora el diseño CSS con estilo cálido ámbar y esmeralda',
-    'Agrega animaciones suaves y almacenamiento en localStorage',
-    'Revisa errores de JavaScript en el proyecto actual',
+    'Revisa la consola Preview y corrige cualquier error en el código',
   ];
 
   @override
+  void initState() {
+    super.initState();
+    _onControllerChanged();
+    widget.controller.addListener(_onControllerChanged);
+  }
+
+  @override
   void dispose() {
+    widget.controller.removeListener(_onControllerChanged);
     _promptController.dispose();
     super.dispose();
   }
 
+  void _onControllerChanged() {
+    final draft = widget.controller.takePendingAiDraftPrompt();
+    if (draft != null && draft.isNotEmpty) {
+      _promptController.text = draft;
+    }
+
+    final pending = widget.controller.pendingSecurityApproval;
+    if (pending != null &&
+        !_isSecurityModalOpen &&
+        _handledApprovalId != pending.approvalId) {
+      _handledApprovalId = pending.approvalId;
+      _isSecurityModalOpen = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted) {
+          _isSecurityModalOpen = false;
+          return;
+        }
+        try {
+          final approved = await SecurityApprovalSheet.showApprovalModal(
+            context,
+            pending,
+          );
+          await widget.controller.resolvePendingSecurityApproval(approved);
+        } finally {
+          _isSecurityModalOpen = false;
+        }
+        if (mounted) {
+          _onControllerChanged();
+        }
+      });
+    }
+  }
+
   Future<void> _submit([String? overridePrompt]) async {
     final text = (overridePrompt ?? _promptController.text).trim();
-    if (text.isEmpty || widget.controller.isAiGenerating) return;
+    if (text.isEmpty ||
+        widget.controller.isAiGenerating ||
+        widget.controller.pendingSecurityApproval != null) {
+      return;
+    }
     if (overridePrompt == null) {
       _promptController.clear();
     }
-    await widget.controller.sendAiPrompt(text);
+    await widget.controller.sendAiPrompt(
+      text,
+      includeConsoleLogs: _includeConsole,
+    );
+  }
+
+  void _showToolLogModal(AiToolCallLog log) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: ApothecaryColors.bgPanel,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (_) => SizedBox(
+        height: MediaQuery.of(context).size.height * 0.65,
+        child: Padding(
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    log.success ? Icons.check_circle_rounded : Icons.error_rounded,
+                    color: log.success
+                        ? ApothecaryColors.emerald
+                        : ApothecaryColors.coral,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '${log.toolName} (${log.durationMs} ms)',
+                      style: ApothecaryTheme.monoStyle(
+                        fontSize: 14,
+                        color: ApothecaryColors.amber,
+                      ).copyWith(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+                ],
+              ),
+              const Divider(),
+              const Text(
+                'Argumentos:',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: ApothecaryColors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 6),
+              SelectableText(
+                log.argumentsSummary,
+                style: ApothecaryTheme.monoStyle(fontSize: 12),
+              ),
+              const SizedBox(height: 14),
+              const Text(
+                'Resultado:',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: ApothecaryColors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Expanded(
+                child: SingleChildScrollView(
+                  child: SelectableText(
+                    log.resultSummary,
+                    style: ApothecaryTheme.monoStyle(fontSize: 12.5),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   void _showCodePreviewModal(ProposedFileChange file) {
@@ -121,6 +252,14 @@ class _AiStudioScreenState extends State<AiStudioScreen> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'Cápsula del Tiempo (Snapshots)',
+            onPressed: () => SnapshotSheet.show(context, c),
+            icon: const Icon(
+              Icons.history_rounded,
+              color: ApothecaryColors.honey,
+            ),
+          ),
           if (hasKey)
             Padding(
               padding: const EdgeInsets.only(right: 12),
@@ -222,7 +361,7 @@ class _AiStudioScreenState extends State<AiStudioScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             const Text(
-                              'Co-programador Web en tu Móvil',
+                              'Agente Autónomo con Entorno Linux',
                               style: TextStyle(
                                 fontSize: 18,
                                 fontWeight: FontWeight.w700,
@@ -231,8 +370,8 @@ class _AiStudioScreenState extends State<AiStudioScreen> {
                             ),
                             const SizedBox(height: 8),
                             Text(
-                              'Proyecto actual: ${c.activeProject?.name ?? "Ninguno"}. '
-                              'La AI lee tus archivos HTML/CSS/JS y genera cambios completos listos para aplicar y probar.',
+                              'Proyecto: ${c.activeProject?.name ?? "Ninguno"}. '
+                              'La AI tiene herramientas reales para explorar tu proyecto, leer archivos, crear/editar líneas exactas, borrar archivos y ejecutar comandos en Alpine Linux (/workspace).',
                               style: const TextStyle(
                                 color: ApothecaryColors.textSecondary,
                                 height: 1.45,
@@ -290,7 +429,20 @@ class _AiStudioScreenState extends State<AiStudioScreen> {
                       return _ChatTurnBubble(
                         turn: turn,
                         onPreviewFile: _showCodePreviewModal,
+                        onInspectTool: _showToolLogModal,
                         onApplyChanges: () => c.applyAiTurnChanges(idx),
+                        onRestoreSnapshot: turn.snapshotId == null
+                            ? null
+                            : () => c.restoreSnapshotById(
+                                  turn.snapshotId!,
+                                  turnIndex: idx,
+                                ),
+                        onOpenSuggestedServer: turn.suggestedPreviewUrl == null
+                            ? null
+                            : () {
+                                c.connectPreviewToUrl(turn.suggestedPreviewUrl);
+                                c.setWorkspaceTab(ProjectWorkspaceTab.preview);
+                              },
                         onOpenPreview: () =>
                             c.setWorkspaceTab(ProjectWorkspaceTab.preview),
                       );
@@ -301,6 +453,36 @@ class _AiStudioScreenState extends State<AiStudioScreen> {
             const LinearProgressIndicator(
               color: ApothecaryColors.amber,
               backgroundColor: ApothecaryColors.bgPanel,
+            ),
+          if (c.consoleLogs.isNotEmpty)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              color: ApothecaryColors.bgPanel,
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.terminal_rounded,
+                    size: 15,
+                    color: ApothecaryColors.honey,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Consola Preview (${c.consoleLogs.length} registros)',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: ApothecaryColors.textSecondary,
+                      ),
+                    ),
+                  ),
+                  Switch(
+                    value: _includeConsole,
+                    activeThumbColor: ApothecaryColors.emerald,
+                    onChanged: (v) => setState(() => _includeConsole = v),
+                  ),
+                ],
+              ),
             ),
           Container(
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
@@ -318,7 +500,8 @@ class _AiStudioScreenState extends State<AiStudioScreen> {
                     minLines: 1,
                     maxLines: 4,
                     decoration: const InputDecoration(
-                      hintText: 'Describe qué app web o cambio quieres crear...',
+                      hintText:
+                          'Pide cambios, depuración o comandos Linux a la AI...',
                     ),
                   ),
                 ),
@@ -330,7 +513,10 @@ class _AiStudioScreenState extends State<AiStudioScreen> {
                     style: ElevatedButton.styleFrom(
                       padding: EdgeInsets.zero,
                     ),
-                    onPressed: c.isAiGenerating ? null : () => _submit(),
+                    onPressed: (c.isAiGenerating ||
+                            c.pendingSecurityApproval != null)
+                        ? null
+                        : () => _submit(),
                     child: const Icon(Icons.send_rounded),
                   ),
                 ),
@@ -346,13 +532,19 @@ class _AiStudioScreenState extends State<AiStudioScreen> {
 class _ChatTurnBubble extends StatelessWidget {
   final AiChatTurn turn;
   final ValueChanged<ProposedFileChange> onPreviewFile;
+  final ValueChanged<AiToolCallLog> onInspectTool;
   final VoidCallback onApplyChanges;
+  final VoidCallback? onRestoreSnapshot;
+  final VoidCallback? onOpenSuggestedServer;
   final VoidCallback onOpenPreview;
 
   const _ChatTurnBubble({
     required this.turn,
     required this.onPreviewFile,
+    required this.onInspectTool,
     required this.onApplyChanges,
+    required this.onRestoreSnapshot,
+    required this.onOpenSuggestedServer,
     required this.onOpenPreview,
   });
 
@@ -389,11 +581,131 @@ class _ChatTurnBubble extends StatelessWidget {
                       : ApothecaryColors.emerald),
             ),
           ),
-          const SizedBox(height: 6),
+          if (turn.toolLogs.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              'Herramientas ejecutadas (${turn.toolLogs.length}):',
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: ApothecaryColors.honey,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: turn.toolLogs
+                  .map(
+                    (log) => OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: log.success
+                            ? ApothecaryColors.emerald
+                            : ApothecaryColors.coral,
+                        side: BorderSide(
+                          color: log.success
+                              ? ApothecaryColors.borderHairline
+                              : ApothecaryColors.coral,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                      ),
+                      onPressed: () => onInspectTool(log),
+                      icon: Icon(
+                        log.success
+                            ? Icons.build_circle_rounded
+                            : Icons.error_outline_rounded,
+                        size: 15,
+                      ),
+                      label: Text(
+                        log.toolName,
+                        style: ApothecaryTheme.monoStyle(fontSize: 11.5),
+                      ),
+                    ),
+                  )
+                  .toList(),
+            ),
+          ],
+          const SizedBox(height: 8),
           SelectableText(
             turn.text,
             style: const TextStyle(height: 1.45),
           ),
+          if (turn.securityWarnings.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: ApothecaryColors.amber,
+                side: const BorderSide(color: ApothecaryColors.amber),
+              ),
+              onPressed: () => SecurityApprovalSheet.showWarningsList(
+                context,
+                turn.securityWarnings,
+              ),
+              icon: const Icon(Icons.shield_outlined, size: 17),
+              label: Text(
+                '${turn.securityWarnings.length} advertencia(s) de descarga',
+              ),
+            ),
+          ],
+          if (turn.touchedFiles.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              'Modificados en disco: ${turn.touchedFiles.join(', ')}',
+              style: ApothecaryTheme.monoStyle(
+                fontSize: 11.5,
+                color: ApothecaryColors.emerald,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: ApothecaryColors.emerald,
+                    side: const BorderSide(color: ApothecaryColors.emerald),
+                  ),
+                  onPressed: onOpenPreview,
+                  icon: const Icon(Icons.play_arrow_rounded, size: 17),
+                  label: const Text('Ver Preview'),
+                ),
+                if (onOpenSuggestedServer != null)
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: ApothecaryColors.emerald,
+                    ),
+                    onPressed: onOpenSuggestedServer,
+                    icon: const Icon(Icons.dns_rounded, size: 17),
+                    label: const Text('Abrir Servidor Linux'),
+                  ),
+                if (onRestoreSnapshot != null)
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: turn.snapshotRestored
+                          ? ApothecaryColors.textMuted
+                          : ApothecaryColors.coral,
+                      side: BorderSide(
+                        color: turn.snapshotRestored
+                            ? ApothecaryColors.borderHairline
+                            : ApothecaryColors.coral,
+                      ),
+                    ),
+                    onPressed:
+                        turn.snapshotRestored ? null : onRestoreSnapshot,
+                    icon: const Icon(Icons.undo_rounded, size: 17),
+                    label: Text(
+                      turn.snapshotRestored
+                          ? 'Cambios Revertidos'
+                          : 'Revertir Snapshot',
+                    ),
+                  ),
+              ],
+            ),
+          ],
           if (turn.proposedFiles.isNotEmpty) ...[
             const SizedBox(height: 12),
             const Text(
@@ -439,7 +751,9 @@ class _ChatTurnBubble extends StatelessWidget {
                     ),
                     onPressed: turn.applied ? null : onApplyChanges,
                     icon: Icon(
-                      turn.applied ? Icons.check_rounded : Icons.download_done_rounded,
+                      turn.applied
+                          ? Icons.check_rounded
+                          : Icons.download_done_rounded,
                     ),
                     label: Text(
                       turn.applied ? 'Cambios Aplicados' : 'Aplicar al Proyecto',

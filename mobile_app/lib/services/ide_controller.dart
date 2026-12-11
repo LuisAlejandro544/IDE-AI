@@ -1,11 +1,12 @@
 // Controlador central `IdeController`: Coordina el estado global de AmberCode IDE.
 // Conecta la interfaz Flutter con las funciones nativas de Rust (`ide_api.dart`),
 // gestiona proyectos, pestañas de código, diagnósticos, servidor HTTP local de vista previa,
-// consola JavaScript, exportación a ZIP y flujo de trabajo con AI.
+// entorno Linux embebido (PRoot + Alpine), snapshots ("Cápsula del Tiempo"), exportación ZIP y agente AI.
 
 import 'dart:async';
 import 'dart:io';
 import 'package:archive/archive.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -16,13 +17,25 @@ import '../src/rust/api/models.dart';
 import 'settings_service.dart';
 
 class IdeController extends ChangeNotifier {
+  static const MethodChannel _runtimeChannel =
+      MethodChannel('com.ambercode.ide/runtime');
+
   final SettingsService _settingsService = SettingsService();
 
   late String _workspaceRoot;
+  String _androidFilesDir = '';
+  bool _androidIs64Bit = true;
+
   bool isInitialized = false;
   bool isBusy = false;
   bool isAiGenerating = false;
+  bool isLinuxInitializing = false;
+  bool isTerminalRunning = false;
+  bool isSecurityScanning = false;
   String? errorMessage;
+  String? pendingAiDraftPrompt;
+  SecurityScanReport? pendingSecurityApproval;
+  SecurityScanReport? lastProjectSecurityScan;
 
   List<ProjectSummary> projects = [];
   ProjectSummary? activeProject;
@@ -33,8 +46,20 @@ class IdeController extends ChangeNotifier {
   List<CodeDiagnostic> currentDiagnostics = [];
 
   String? previewUrl;
+  String? customPreviewUrl;
   int previewReloadNonce = 0;
   final List<ConsoleLogEntry> consoleLogs = [];
+
+  LinuxStatus linuxStatus = const LinuxStatus(
+    isRootfsReady: false,
+    hasProotBinary: false,
+    is64Bit: true,
+    rootfsPath: '',
+    activeServers: [],
+  );
+  final List<TerminalOutputEntry> terminalHistory = [];
+  final List<String> recentCommands = [];
+  List<SnapshotSummary> projectSnapshots = [];
 
   UserAiSettings aiSettings = UserAiSettings.defaults();
   EditorPreferences editorPrefs = const EditorPreferences();
@@ -56,11 +81,14 @@ class IdeController extends ChangeNotifier {
           ? openTabs[activeTabIndex]
           : null;
 
+  String get effectivePreviewUrl => customPreviewUrl ?? previewUrl ?? '';
+
   Future<void> initialize() async {
     try {
       final docsDir = await getApplicationDocumentsDirectory();
       _workspaceRoot = '${docsDir.path}/ambercode_workspaces';
 
+      await _initAndroidLinuxRuntime();
       aiSettings = await _settingsService.loadAiSettings();
       editorPrefs = await _settingsService.loadEditorPreferences();
 
@@ -77,6 +105,89 @@ class IdeController extends ChangeNotifier {
     }
   }
 
+  Future<void> _initAndroidLinuxRuntime() async {
+    try {
+      final info =
+          await _runtimeChannel.invokeMapMethod<String, dynamic>('getRuntimeInfo');
+      if (info != null) {
+        final nativeLibDir = (info['nativeLibraryDir'] ?? '').toString();
+        _androidFilesDir = (info['filesDir'] ?? '').toString();
+        _androidIs64Bit = info['is64Bit'] == true;
+        if (nativeLibDir.isNotEmpty && _androidFilesDir.isNotEmpty) {
+          linuxStatus = await configureLinuxRuntimeCmd(
+            nativeLibDir: nativeLibDir,
+            filesDir: _androidFilesDir,
+            is64Bit: _androidIs64Bit,
+          );
+        }
+      }
+    } catch (_) {
+      // En plataformas sin MethodChannel Android (ej. tests) continúa sin bloquear.
+    }
+  }
+
+  Future<void> refreshLinuxStatus() async {
+    try {
+      linuxStatus = await getLinuxStatusCmd();
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  /// Extrae la imagen `alpine-minirootfs` acorde a 32 o 64 bits la primera vez que se usa Linux.
+  Future<bool> ensureLinuxInitialized() async {
+    await refreshLinuxStatus();
+    if (linuxStatus.isRootfsReady) return true;
+    if (!linuxStatus.hasProotBinary || _androidFilesDir.isEmpty) {
+      return false;
+    }
+    if (isLinuxInitializing) return false;
+
+    isLinuxInitializing = true;
+    notifyListeners();
+
+    try {
+      final assetName = _androidIs64Bit
+          ? 'assets/linux/alpine-minirootfs-arm64.tar.gz'
+          : 'assets/linux/alpine-minirootfs-arm32.tar.gz';
+
+      final data = await rootBundle.load(assetName);
+      final bytes = data.buffer.asUint8List();
+
+      final tmpDir = Directory('$_androidFilesDir/proot_tmp');
+      if (!await tmpDir.exists()) {
+        await tmpDir.create(recursive: true);
+      }
+      final tarballFile = File('${tmpDir.path}/alpine-minirootfs.tar.gz');
+      await tarballFile.writeAsBytes(bytes, flush: true);
+
+      linuxStatus = await installLinuxRootfsCmd(
+        filesDir: _androidFilesDir,
+        tarballPath: tarballFile.path,
+      );
+
+      if (await tarballFile.exists()) {
+        await tarballFile.delete();
+      }
+      return linuxStatus.isRootfsReady;
+    } catch (e) {
+      terminalHistory.add(
+        TerminalOutputEntry(
+          command: 'bootstrap alpine',
+          stdout: '',
+          stderr: 'No se pudo inicializar Alpine Linux: $e',
+          exitCode: 1,
+          timedOut: false,
+          durationMs: 0,
+          timestamp: DateTime.now(),
+        ),
+      );
+      return false;
+    } finally {
+      isLinuxInitializing = false;
+      notifyListeners();
+    }
+  }
+
   void setHubTab(HubTab tab) {
     currentHubTab = tab;
     notifyListeners();
@@ -84,6 +195,9 @@ class IdeController extends ChangeNotifier {
 
   void setWorkspaceTab(ProjectWorkspaceTab tab) {
     currentWorkspaceTab = tab;
+    if (tab == ProjectWorkspaceTab.terminal && !linuxStatus.isRootfsReady) {
+      ensureLinuxInitialized();
+    }
     notifyListeners();
   }
 
@@ -122,6 +236,29 @@ class IdeController extends ChangeNotifier {
         initialTab: ProjectWorkspaceTab.aiStudio,
       );
     }
+  }
+
+  void sendConsoleErrorsToAi() {
+    final errors = consoleLogs
+        .where((l) => l.level == 'error' || l.level == 'warn')
+        .toList();
+    final recent = errors.isEmpty ? consoleLogs : errors;
+    final lines = recent
+        .reversed
+        .take(12)
+        .toList()
+        .reversed
+        .map((e) => '[${e.level.toUpperCase()}] ${e.message}')
+        .join('\n');
+    pendingAiDraftPrompt =
+        'Revisa y corrige estos errores detectados en la consola de Preview:\n$lines';
+    setWorkspaceTab(ProjectWorkspaceTab.aiStudio);
+  }
+
+  String? takePendingAiDraftPrompt() {
+    final draft = pendingAiDraftPrompt;
+    pendingAiDraftPrompt = null;
+    return draft;
   }
 
   Future<void> refreshProjects() async {
@@ -186,10 +323,12 @@ class IdeController extends ChangeNotifier {
       openTabs.clear();
       activeTabIndex = -1;
       consoleLogs.clear();
+      customPreviewUrl = null;
+      terminalHistory.clear();
 
       await refreshProjectFiles();
+      await refreshSnapshots();
 
-      // Abre index.html por defecto si existe, o el primer archivo disponible.
       final defaultFile = projectFiles.firstWhere(
         (f) => !f.isDir && f.relativePath == 'index.html',
         orElse: () => projectFiles.firstWhere(
@@ -224,6 +363,32 @@ class IdeController extends ChangeNotifier {
     final proj = activeProject;
     if (proj == null) return;
     projectFiles = await listProjectFilesCmd(projectDir: proj.path);
+    notifyListeners();
+  }
+
+  Future<void> reloadOpenTabsFromDisk() async {
+    final proj = activeProject;
+    if (proj == null) return;
+    final toRemove = <String>[];
+    for (final tab in openTabs) {
+      try {
+        final fresh = await readProjectFileCmd(
+          projectDir: proj.path,
+          relativePath: tab.relativePath,
+        );
+        tab.content = fresh;
+        tab.isDirty = false;
+      } catch (_) {
+        toRemove.add(tab.relativePath);
+      }
+    }
+    openTabs.removeWhere((t) => toRemove.contains(t.relativePath));
+    if (openTabs.isEmpty) {
+      activeTabIndex = -1;
+    } else if (activeTabIndex >= openTabs.length) {
+      activeTabIndex = openTabs.length - 1;
+    }
+    _runDiagnosticsForActiveTab();
     notifyListeners();
   }
 
@@ -392,7 +557,9 @@ class IdeController extends ChangeNotifier {
       relativePath: relativePath,
     );
     openTabs.removeWhere(
-      (t) => t.relativePath == relativePath || t.relativePath.startsWith('$relativePath/'),
+      (t) =>
+          t.relativePath == relativePath ||
+          t.relativePath.startsWith('$relativePath/'),
     );
     if (activeTabIndex >= openTabs.length) {
       activeTabIndex = openTabs.length - 1;
@@ -405,6 +572,12 @@ class IdeController extends ChangeNotifier {
     if (proj == null) return;
     await saveAllTabs();
     previewUrl = await startPreviewServerCmd(projectDir: proj.path);
+    previewReloadNonce += 1;
+    notifyListeners();
+  }
+
+  void connectPreviewToUrl(String? url) {
+    customPreviewUrl = (url == null || url.trim().isEmpty) ? null : url.trim();
     previewReloadNonce += 1;
     notifyListeners();
   }
@@ -440,23 +613,229 @@ class IdeController extends ChangeNotifier {
     notifyListeners();
   }
 
-  String _formatTurnForAiHistory(AiChatTurn turn) {
-    final text = turn.text.trim();
-    if (turn.isUser || turn.proposedFiles.isEmpty) {
-      return text;
+  Future<void> runTerminalCommand(String command, {int timeoutSecs = 90}) async {
+    final proj = activeProject;
+    final trimmed = command.trim();
+    if (proj == null || trimmed.isEmpty || isTerminalRunning) return;
+
+    await saveAllTabs();
+    final ready = await ensureLinuxInitialized();
+    if (!ready) {
+      terminalHistory.add(
+        TerminalOutputEntry(
+          command: trimmed,
+          stdout: '',
+          stderr:
+              'Entorno Linux no disponible todavía (se requieren los binarios PRoot en el APK Android).',
+          exitCode: 127,
+          timedOut: false,
+          durationMs: 0,
+          timestamp: DateTime.now(),
+        ),
+      );
+      notifyListeners();
+      return;
     }
-    final fileNames = turn.proposedFiles.map((f) => f.relativePath).join(', ');
-    final status = turn.applied ? 'aplicados' : 'propuestos';
-    if (text.isEmpty) {
-      return '[Archivos $status: $fileNames]';
+
+    recentCommands.remove(trimmed);
+    recentCommands.insert(0, trimmed);
+    if (recentCommands.length > 15) {
+      recentCommands.removeLast();
     }
-    return '$text\n[Archivos $status en este turno: $fileNames]';
+
+    isTerminalRunning = true;
+    notifyListeners();
+
+    try {
+      final res = await runLinuxCommandCmd(
+        projectDir: proj.path,
+        command: trimmed,
+        timeoutSecs: timeoutSecs,
+      );
+      terminalHistory.add(
+        TerminalOutputEntry(
+          command: trimmed,
+          stdout: res.stdout,
+          stderr: res.stderr,
+          exitCode: res.exitCode,
+          timedOut: res.timedOut,
+          durationMs: res.durationMs,
+          timestamp: DateTime.now(),
+        ),
+      );
+      await refreshProjectFiles();
+      await reloadOpenTabsFromDisk();
+    } catch (e) {
+      terminalHistory.add(
+        TerminalOutputEntry(
+          command: trimmed,
+          stdout: '',
+          stderr: e.toString(),
+          exitCode: 1,
+          timedOut: false,
+          durationMs: 0,
+          timestamp: DateTime.now(),
+        ),
+      );
+    } finally {
+      isTerminalRunning = false;
+      await refreshLinuxStatus();
+      notifyListeners();
+    }
   }
 
-  Future<void> sendAiPrompt(String prompt) async {
+  void clearTerminalHistory() {
+    terminalHistory.clear();
+    notifyListeners();
+  }
+
+  Future<LinuxBackgroundServer?> startBackgroundServer(
+    String command,
+    int port,
+  ) async {
+    final proj = activeProject;
+    if (proj == null) return null;
+    await saveAllTabs();
+    final ready = await ensureLinuxInitialized();
+    if (!ready) return null;
+
+    final srv = await startLinuxServerCmd(
+      projectDir: proj.path,
+      command: command,
+      port: port,
+    );
+    await refreshLinuxStatus();
+    return srv;
+  }
+
+  Future<void> stopBackgroundServer(String serverId) async {
+    LinuxBackgroundServer? target;
+    for (final s in linuxStatus.activeServers) {
+      if (s.id == serverId) {
+        target = s;
+        break;
+      }
+    }
+    await stopLinuxServerCmd(serverId: serverId);
+    if (target != null && customPreviewUrl == target.url) {
+      customPreviewUrl = null;
+      previewReloadNonce += 1;
+    }
+    await refreshLinuxStatus();
+  }
+
+  Future<String> readServerLogs(String serverId) async {
+    return readLinuxServerLogsCmd(serverId: serverId);
+  }
+
+  Future<void> refreshSnapshots() async {
+    final proj = activeProject;
+    if (proj == null) return;
+    try {
+      projectSnapshots = await listSnapshotsCmd(projectDir: proj.path);
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> createManualSnapshot(String label) async {
     final proj = activeProject;
     if (proj == null) return;
     await saveAllTabs();
+    await createSnapshotCmd(projectDir: proj.path, label: label);
+    await refreshSnapshots();
+  }
+
+  Future<void> restoreSnapshotById(String snapshotId, {int? turnIndex}) async {
+    final proj = activeProject;
+    if (proj == null) return;
+    await restoreSnapshotCmd(projectDir: proj.path, snapshotId: snapshotId);
+    if (turnIndex != null) {
+      final historyList = _chatHistoriesByProject[proj.path];
+      if (historyList != null &&
+          turnIndex >= 0 &&
+          turnIndex < historyList.length) {
+        historyList[turnIndex] =
+            historyList[turnIndex].copyWith(snapshotRestored: true);
+      }
+    }
+    await refreshProjectFiles();
+    await reloadOpenTabsFromDisk();
+    await startOrRefreshPreview();
+    await refreshSnapshots();
+  }
+
+  String _formatTurnForAiHistory(AiChatTurn turn) {
+    final text = turn.text.trim();
+    if (turn.isUser) return text;
+    final summaryParts = <String>[];
+    if (text.isNotEmpty) summaryParts.add(text);
+    if (turn.touchedFiles.isNotEmpty) {
+      summaryParts.add(
+          '[Archivos modificados con herramientas: ${turn.touchedFiles.join(', ')}]');
+    } else if (turn.proposedFiles.isNotEmpty) {
+      final fileNames = turn.proposedFiles.map((f) => f.relativePath).join(', ');
+      final status = turn.applied ? 'aplicados' : 'propuestos';
+      summaryParts.add('[Archivos $status: $fileNames]');
+    }
+    return summaryParts.join('\n');
+  }
+
+  String _buildConsoleContextString() {
+    if (consoleLogs.isEmpty) return '';
+    return consoleLogs
+        .reversed
+        .take(25)
+        .toList()
+        .reversed
+        .map((e) => '[${e.level.toUpperCase()}] ${e.message}')
+        .join('\n');
+  }
+
+  Future<void> _handleAiCodingResponse(
+    AiCodingResponse response,
+    List<AiChatTurn> historyList,
+  ) async {
+    if (response.touchedFiles.isNotEmpty) {
+      await refreshProjectFiles();
+      await reloadOpenTabsFromDisk();
+      await startOrRefreshPreview();
+      await refreshSnapshots();
+    }
+    await refreshLinuxStatus();
+
+    if (response.pendingSecurityApproval != null) {
+      pendingSecurityApproval = response.pendingSecurityApproval;
+      return;
+    }
+
+    pendingSecurityApproval = null;
+    historyList.add(
+      AiChatTurn(
+        isUser: false,
+        text: response.explanation,
+        proposedFiles: response.proposedFiles,
+        toolLogs: response.toolLogs,
+        touchedFiles: response.touchedFiles,
+        securityWarnings: response.securityWarnings,
+        snapshotId: response.snapshotId,
+        suggestedPreviewUrl: response.suggestedPreviewUrl,
+        applied: response.touchedFiles.isNotEmpty,
+        timestamp: DateTime.now(),
+      ),
+    );
+  }
+
+  Future<void> sendAiPrompt(
+    String prompt, {
+    bool includeConsoleLogs = true,
+  }) async {
+    final proj = activeProject;
+    if (proj == null || pendingSecurityApproval != null) return;
+    await saveAllTabs();
+
+    if (!linuxStatus.isRootfsReady && linuxStatus.hasProotBinary) {
+      await ensureLinuxInitialized();
+    }
 
     final historyList = _chatHistoriesByProject.putIfAbsent(
       proj.path,
@@ -495,18 +874,14 @@ class IdeController extends ChangeNotifier {
           projectDir: proj.path,
           activeFilePath: activeTab?.relativePath ?? '',
           chatHistory: priorHistory,
+          consoleLogsContext:
+              includeConsoleLogs ? _buildConsoleContextString() : '',
         ),
       );
 
-      historyList.add(
-        AiChatTurn(
-          isUser: false,
-          text: response.explanation,
-          proposedFiles: response.proposedFiles,
-          timestamp: DateTime.now(),
-        ),
-      );
+      await _handleAiCodingResponse(response, historyList);
     } catch (e) {
+      pendingSecurityApproval = null;
       historyList.add(
         AiChatTurn(
           isUser: false,
@@ -517,6 +892,60 @@ class IdeController extends ChangeNotifier {
       );
     } finally {
       isAiGenerating = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> resolvePendingSecurityApproval(bool approved) async {
+    final proj = activeProject;
+    final pending = pendingSecurityApproval;
+    if (proj == null || pending == null || isAiGenerating) return;
+
+    final historyList = _chatHistoriesByProject.putIfAbsent(
+      proj.path,
+      () => [],
+    );
+
+    pendingSecurityApproval = null;
+    isAiGenerating = true;
+    notifyListeners();
+
+    try {
+      final response = await resolveAiSecurityApprovalCmd(
+        approvalId: pending.approvalId,
+        approved: approved,
+      );
+      await _handleAiCodingResponse(response, historyList);
+    } catch (e) {
+      pendingSecurityApproval = null;
+      historyList.add(
+        AiChatTurn(
+          isUser: false,
+          text: e.toString(),
+          isError: true,
+          timestamp: DateTime.now(),
+        ),
+      );
+    } finally {
+      isAiGenerating = false;
+      notifyListeners();
+    }
+  }
+
+  Future<SecurityScanReport?> runProjectSecurityScan() async {
+    final proj = activeProject;
+    if (proj == null || isSecurityScanning) return null;
+    await saveAllTabs();
+
+    isSecurityScanning = true;
+    notifyListeners();
+
+    try {
+      final report = await scanProjectSecurityCmd(projectDir: proj.path);
+      lastProjectSecurityScan = report;
+      return report;
+    } finally {
+      isSecurityScanning = false;
       notifyListeners();
     }
   }
@@ -540,7 +969,6 @@ class IdeController extends ChangeNotifier {
 
     historyList[turnIndex] = turn.copyWith(applied: true);
 
-    // Actualiza pestañas abiertas que hayan sido modificadas por la AI.
     for (final change in turn.proposedFiles) {
       final tabIdx =
           openTabs.indexWhere((t) => t.relativePath == change.relativePath);
@@ -577,7 +1005,7 @@ class IdeController extends ChangeNotifier {
 
     await SharePlus.instance.share(
       ShareParams(
-        text: 'Proyecto web ${project.name} exportado desde AmberCode IDE',
+        text: 'Proyecto ${project.name} exportado desde AmberCode IDE',
         files: [XFile(zipPath)],
       ),
     );

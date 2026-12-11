@@ -1,15 +1,16 @@
 # AmberCode IDE
 
-**AmberCode** es un entorno de desarrollo móvil impulsado por inteligencia artificial (AI), diseñado para ofrecer en Android una experiencia de programación asistida equivalente a los IDEs modernos con AI de escritorio/PC.
+**AmberCode** es un entorno de desarrollo móvil **de código abierto** impulsado por inteligencia artificial (AI) y un entorno **Linux real embebido (Alpine + PRoot)**, diseñado para ofrecer en Android una experiencia equivalente a los IDEs modernos con AI de escritorio/PC.
 
-Está pensado para desarrolladores que programan directamente desde su teléfono sin depender de una computadora, combinando una interfaz táctil modular en **Flutter + Dart** con un motor nativo de alto rendimiento en **Rust**.
+Está pensado para desarrolladores que programan directamente desde su teléfono sin depender de una computadora, combinando una interfaz táctil modular en **Flutter + Dart** con un motor nativo en **Rust**.
 
 ---
 
 ## Visión del Proyecto
 
-- **IDE completo con AI en el móvil**: No es un simple editor de texto, sino un entorno de desarrollo asistido por inteligencia artificial donde tanto el usuario como el agente AI pueden crear, editar, depurar y previsualizar aplicaciones completas.
-- **Fase actual (Apps Web)**: Permite construir aplicaciones web (`HTML`, `CSS`, `JavaScript`, `JSON`, `SVG`) desde plantillas listas, editarlas con resaltado de sintaxis en tiempo real, solicitar cambios multi-archivo a la AI y ejecutarlas en vivo con consola JavaScript integrada.
+- **IDE completo con AI autónoma y Linux en el móvil**: No es un simple editor de texto. Tanto tú como el agente AI pueden explorar proyectos, crear o editar líneas exactas de código, instalar paquetes (`apk`, `npm`, `pip`), ejecutar scripts reales en Alpine Linux (`/workspace`), levantar servidores en segundo plano y depurar en vivo desde Preview.
+- **Escudo Antimalware Multicapa**: Protege tu teléfono cuando la AI descarga paquetes o ejecuta comandos combinando verificación en **OSV.dev (`OpenSSF Malicious Packages`)**, escáner local **`yara-x`** en Rust puro y **cuarentena + `--ignore-scripts` + Firewall de comandos**.
+- **Cápsula del Tiempo (Snapshots)**: Antes de que la AI modifique archivos con sus herramientas, Rust guarda un snapshot automático para revertir cambios con un solo toque.
 - **Modelo BYOK (Trae tu propia API Key)**: Cada usuario configura su propia clave de API cifrada localmente en su teléfono, asumiendo directamente su propio consumo sin intermediarios ni suscripciones obligatorias.
 
 ---
@@ -18,11 +19,13 @@ Está pensado para desarrolladores que programan directamente desde su teléfono
 
 | Capa | Tecnología | Rol |
 | :--- | :--- | :--- |
-| **Interfaz Móvil** | **Flutter** (canal `stable`) + **Dart** | 5 pantallas independientes (`Proyectos`, `Editor`, `AI Studio`, `Preview`, `Ajustes`), barra táctil de símbolos y visor WebView. |
-| **Motor Nativo** | **Rust** (canal `stable`) | Gestión de proyectos y archivos locales, tokenizador/analizador de sintaxis, cliente HTTP AI (`reqwest` + `rustls`) y servidor HTTP local (`tokio`). |
+| **Interfaz Móvil** | **Flutter** (`stable`) + **Dart** | 6 pantallas independientes (`Proyectos`, `Ajustes`, `Editor`, `AI Studio`, `Terminal Linux`, `Preview`), barra táctil de símbolos y modales (`Explorador`, `Cápsula del Tiempo`). |
+| **Motor Nativo** | **Rust** (`stable`) | Workspaces, coloreado/diagnósticos, edición por línea, snapshots (`snapshots.rs`), agente AI (`ai_agent.rs`), Escudo de Seguridad (`security_shield.rs`), servidor HTTP (`preview_server.rs`) y Linux (`linux_env.rs`). |
+| **Escudo Antivirus** | **OSV.dev** + **yara-x** + Cuarentena | Pre-verificación `OpenSSF Malicious Packages` (`MAL-*`), reglas locales YARA-X / Rust puro (64 y 32 bits), `--ignore-scripts`, inspección de `.whl`/`.tar.gz` y Firewall de comandos. |
+| **Entorno Linux Embebido** | **PRoot** + **Alpine Linux** (`aarch64` / `armv7`) | Shell Linux real sin root dentro del teléfono para ARM 32 y 64 bits, cumpliendo W^X de Android 10+ desde `nativeLibraryDir`. |
 | **Puente FFI** | `flutter_rust_bridge` `2.13.0` + `cargo-ndk` | Comunicación tipada asíncrona y síncrona entre Dart y Rust para Android ARM de **32 y 64 bits**. |
 | **Seguridad Local** | `flutter_secure_storage` `11.x` | Almacenamiento cifrado en dispositivo (Android Keystore) para la API Key del usuario. |
-| **CI/CD en la Nube** | GitHub Actions + scripts `.sh` | Compilación automática de 2 **APKs Debug** separados (`arm64-v8a` y `armeabi-v7a`) con caché de Flutter, Rust/Cargo y Gradle sin necesidad de PC. |
+| **CI/CD en la Nube** | GitHub Actions + scripts `.sh` | Compilación automática de 2 **APKs Debug** separados (`arm64-v8a` y `armeabi-v7a`) con caché de Flutter, Rust, Linux assets y Gradle sin necesidad de PC. |
 
 ---
 
@@ -31,10 +34,11 @@ Está pensado para desarrolladores que programan directamente desde su teléfono
 - **Hub Principal (`Proyectos` y `Ajustes`)**:
   1. **Proyectos**: Centro de proyectos con búsqueda, plantillas iniciales (*App Interactiva*, *Landing Moderna*, *Juego Canvas 2D*, *Web en Blanco*) y exportación a `.zip`.
   2. **Ajustes y API Key**: Bóveda local para elegir proveedor (`Gemini API` u `OpenAI / Compatible`), clave personal, modelo y preferencias del editor.
-- **Dentro de un Proyecto (`Editor`, `AI Studio` y `Preview`, con botón atrás)**:
-  3. **Editor**: Pestañas múltiples, numeración de líneas, coloreado de sintaxis calculado en Rust, diagnósticos estructurales y barra rápida de símbolos (`< > { } ( ) ; = TAB`).
-  4. **AI Studio**: Asistente conversacional con memoria del chat previo por proyecto que lee los archivos, genera implementaciones completas y permite revisar o aplicar los cambios con un toque.
-  5. **Vista Previa**: Navegador integrado conectado al servidor HTTP local en Rust (`127.0.0.1`), con selector de pantalla (Móvil / Tablet / Completo) y consola JS en vivo.
+- **Dentro de un Proyecto (`Editor`, `AI Studio`, `Linux` y `Preview`, con botón atrás)**:
+  3. **Editor**: Pestañas múltiples, numeración de líneas, coloreado de sintaxis en Rust, diagnósticos estructurales, acceso a **Cápsula del Tiempo** y barra rápida de símbolos.
+  4. **AI Studio**: Agente autónomo con **8 herramientas reales** (*Function Calling*), traza inspeccionable de herramientas, confirmación interactiva ante alertas de seguridad, aviso en advertencias leves y reversión instantánea por snapshot.
+  5. **Terminal Linux**: Shell real Alpine + PRoot montada en `/workspace`, instalador rápido de paquetes, botón de auditoría manual **YARA-X + OSV.dev** y gestor de servidores en segundo plano conectados a Preview.
+  6. **Vista Previa**: Navegador integrado conectado al servidor HTTP estático de Rust (`127.0.0.1`) o a cualquier servidor Linux activo (Node, Python, Vite), con consola JS en vivo y botón **"Enviar a AI"**.
 
 ---
 
@@ -42,7 +46,7 @@ Está pensado para desarrolladores que programan directamente desde su teléfono
 
 El repositorio incluye el flujo `.github/workflows/build_android_apk.yml` apoyado en `mobile_app/scripts/`:
 
-- Descarga dependencias de Flutter/Dart y crates de Rust usando caché persistente.
+- Descarga dependencias de Flutter/Dart, crates de Rust, binarios `proot` + `libtalloc` y `alpine-minirootfs` para ARM 32/64 bits usando caché persistente.
 - Genera automáticamente los bindings de `flutter_rust_bridge`.
 - Ejecuta `cargo check`, `cargo test`, `flutter analyze` y `flutter test`.
 - Compila la librería nativa Rust únicamente para móviles ARM (`arm64-v8a` y `armeabi-v7a`, omitiendo `x86`/`x86_64`).
@@ -52,8 +56,8 @@ El repositorio incluye el flujo `.github/workflows/build_android_apk.yml` apoyad
 
 ## Documentación Relacionada
 
-- [ROADMAP.md](./ROADMAP.md) — Evolución por fases hacia un IDE móvil completo con capacidades de escritorio.
+- [ROADMAP.md](./ROADMAP.md) — Evolución por fases del IDE móvil con Linux y agente AI autónomo.
 - [STRUCTURE.md](./STRUCTURE.md) — Árbol completo de archivos y módulos del repositorio.
-- [AI_CONTEXT.md](./AI_CONTEXT.md) — Contexto técnico, decisiones de arquitectura y restricciones de diseño.
+- [AI_CONTEXT.md](./AI_CONTEXT.md) — Contexto técnico, entorno Linux PRoot/Alpine y restricciones de diseño.
 - [AGENTS.md](./AGENTS.md) — Reglas y convenciones para agentes de programación que trabajen en este código.
-- [README_AI.md](./README_AI.md) — Funcionamiento interno del subsistema AI Studio y protocolos soportados.
+- [README_AI.md](./README_AI.md) — Funcionamiento interno del agente AI, sus 8 herramientas reales y protocolos soportados.

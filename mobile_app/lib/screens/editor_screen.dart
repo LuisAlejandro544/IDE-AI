@@ -8,6 +8,7 @@ import '../services/ide_controller.dart';
 import '../theme/apothecary_theme.dart';
 import '../widgets/file_explorer_sheet.dart';
 import '../widgets/quick_symbol_bar.dart';
+import '../widgets/snapshot_sheet.dart';
 import '../widgets/syntax_code_controller.dart';
 
 class EditorScreen extends StatefulWidget {
@@ -174,6 +175,14 @@ class _EditorScreenState extends State<EditorScreen> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'Cápsula del Tiempo (Snapshots)',
+            onPressed: () => SnapshotSheet.show(context, c),
+            icon: const Icon(
+              Icons.history_rounded,
+              color: ApothecaryColors.textSecondary,
+            ),
+          ),
           IconButton(
             tooltip: 'Explorador de archivos',
             onPressed: () => FileExplorerSheet.show(context, c),

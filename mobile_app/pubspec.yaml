@@ -1,8 +1,8 @@
 # Archivo de configuración del proyecto Flutter 3.50.2 + Dart 3.14.2 para AmberCode IDE.
-# Todas las dependencias usan licencias permisivas (MIT / Apache-2.0 / BSD-3-Clause).
+# Proyecto de código abierto que combina dependencias Dart permisivas y entorno Linux PRoot/Alpine.
 
 name: ambercode_ide
-description: "IDE móvil con AI para programar aplicaciones web, construido con Flutter, Dart y Rust."
+description: "IDE móvil con AI, herramientas autónomas y entorno Linux real, construido con Flutter, Dart y Rust."
 publish_to: 'none'
 version: 1.0.0+1
 
@@ -28,3 +28,5 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/linux/

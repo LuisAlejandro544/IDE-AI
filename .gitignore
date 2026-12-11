@@ -6,3 +6,6 @@ coverage/
 *.log
 .env*
 !.env.example
+mobile_app/assets/linux/*.tar.gz
+mobile_app/android/app/src/main/jniLibs/
+

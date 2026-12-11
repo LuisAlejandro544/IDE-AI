@@ -25,6 +25,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
   PreviewViewport _viewport = PreviewViewport.full;
   bool _showConsole = false;
   int _lastLoadedNonce = -1;
+  String _lastLoadedUrl = '';
   bool _isLoadingPage = false;
 
   @override
@@ -69,18 +70,24 @@ class _PreviewScreenState extends State<PreviewScreen> {
   }
 
   void _syncPreviewUrl() {
-    final url = widget.controller.previewUrl;
+    final url = widget.controller.effectivePreviewUrl;
     final nonce = widget.controller.previewReloadNonce;
-    if (url != null && nonce != _lastLoadedNonce) {
+    if (url.isNotEmpty &&
+        (nonce != _lastLoadedNonce || url != _lastLoadedUrl)) {
       _lastLoadedNonce = nonce;
-      _webController.loadRequest(Uri.parse('$url/?t=$nonce'));
+      _lastLoadedUrl = url;
+      final sep = url.contains('?') ? '&' : '?';
+      _webController.loadRequest(Uri.parse('$url/${sep}t=$nonce'));
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final c = widget.controller;
-    final url = c.previewUrl;
+    final url = c.effectivePreviewUrl;
+    final isCustomLinux = c.customPreviewUrl != null;
+    final runningLinuxServers =
+        c.linuxStatus.activeServers.where((s) => s.isRunning).toList();
     final errCount =
         c.consoleLogs.where((l) => l.level == 'error').length;
 
@@ -148,7 +155,13 @@ class _PreviewScreenState extends State<PreviewScreen> {
           ),
           IconButton(
             tooltip: 'Recargar proyecto',
-            onPressed: () => c.startOrRefreshPreview(),
+            onPressed: () {
+              if (isCustomLinux) {
+                c.connectPreviewToUrl(c.customPreviewUrl);
+              } else {
+                c.startOrRefreshPreview();
+              }
+            },
             icon: const Icon(
               Icons.refresh_rounded,
               color: ApothecaryColors.emerald,
@@ -165,21 +178,52 @@ class _PreviewScreenState extends State<PreviewScreen> {
             ),
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
             color: ApothecaryColors.bgPanel,
-            child: Text(
-              url != null
-                  ? 'Servidor Rust activo · $url'
-                  : 'Inicia o abre un proyecto para previsualizar',
-              style: ApothecaryTheme.monoStyle(
-                fontSize: 11.5,
-                color: ApothecaryColors.textSecondary,
-              ),
-              overflow: TextOverflow.ellipsis,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    url.isNotEmpty
+                        ? '${isCustomLinux ? "Servidor Linux" : "Servidor Rust"} · $url'
+                        : 'Inicia o abre un proyecto para previsualizar',
+                    style: ApothecaryTheme.monoStyle(
+                      fontSize: 11.5,
+                      color: isCustomLinux
+                          ? ApothecaryColors.amber
+                          : ApothecaryColors.textSecondary,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (isCustomLinux)
+                  TextButton(
+                    onPressed: () => c.connectPreviewToUrl(null),
+                    child: const Text(
+                      'Usar Estático',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: ApothecaryColors.emerald,
+                      ),
+                    ),
+                  )
+                else if (runningLinuxServers.isNotEmpty)
+                  TextButton(
+                    onPressed: () =>
+                        c.connectPreviewToUrl(runningLinuxServers.first.url),
+                    child: Text(
+                      'Linux :${runningLinuxServers.first.port}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: ApothecaryColors.amber,
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
           Expanded(
-            child: url == null
+            child: url.isEmpty
                 ? Center(
                     child: ElevatedButton(
                       onPressed: () => c.startOrRefreshPreview(),
@@ -217,7 +261,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
           ),
           if (_showConsole)
             Container(
-              height: 210,
+              height: 220,
               decoration: const BoxDecoration(
                 color: ApothecaryColors.bgPanel,
                 border: Border(
@@ -229,15 +273,29 @@ class _PreviewScreenState extends State<PreviewScreen> {
                   Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 14,
-                      vertical: 6,
+                      vertical: 4,
                     ),
                     child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text(
-                          'Consola JS',
-                          style: TextStyle(fontWeight: FontWeight.w700),
+                        const Expanded(
+                          child: Text(
+                            'Consola JS',
+                            style: TextStyle(fontWeight: FontWeight.w700),
+                          ),
                         ),
+                        if (c.consoleLogs.isNotEmpty)
+                          TextButton.icon(
+                            onPressed: c.sendConsoleErrorsToAi,
+                            icon: const Icon(
+                              Icons.auto_fix_high_rounded,
+                              size: 16,
+                              color: ApothecaryColors.emerald,
+                            ),
+                            label: const Text(
+                              'Enviar a AI',
+                              style: TextStyle(color: ApothecaryColors.emerald),
+                            ),
+                          ),
                         TextButton(
                           onPressed: c.clearConsoleLogs,
                           child: const Text(
