@@ -72,6 +72,13 @@ pub enum AiProviderKind {
     OpenAiCompatible,
 }
 
+/// Mensaje previo de conversación enviado como historial a la AI.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct AiChatHistoryMessage {
+    pub is_user: bool,
+    pub content: String,
+}
+
 /// Petición enviada desde la pantalla AI Studio al motor Rust.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AiCodingRequest {
@@ -82,6 +89,7 @@ pub struct AiCodingRequest {
     pub user_prompt: String,
     pub project_dir: String,
     pub active_file_path: String,
+    pub chat_history: Vec<AiChatHistoryMessage>,
 }
 
 /// Archivo completo propuesto por el asistente AI.

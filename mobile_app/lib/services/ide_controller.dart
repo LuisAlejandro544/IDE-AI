@@ -38,10 +38,18 @@ class IdeController extends ChangeNotifier {
 
   UserAiSettings aiSettings = UserAiSettings.defaults();
   EditorPreferences editorPrefs = const EditorPreferences();
-  final List<AiChatTurn> chatHistory = [];
+  final Map<String, List<AiChatTurn>> _chatHistoriesByProject = {};
 
-  int currentNavIndex = 0;
+  bool isInsideProject = false;
+  HubTab currentHubTab = HubTab.projects;
+  ProjectWorkspaceTab currentWorkspaceTab = ProjectWorkspaceTab.editor;
   Timer? _autoSaveTimer;
+
+  List<AiChatTurn> get chatHistory {
+    final proj = activeProject;
+    if (proj == null) return const [];
+    return List.unmodifiable(_chatHistoriesByProject[proj.path] ?? const []);
+  }
 
   OpenEditorTab? get activeTab =>
       (activeTabIndex >= 0 && activeTabIndex < openTabs.length)
@@ -58,7 +66,7 @@ class IdeController extends ChangeNotifier {
 
       await refreshProjects();
       if (projects.isNotEmpty) {
-        await openProject(projects.first, switchToEditor: false);
+        await openProject(projects.first, enterWorkspace: false);
       }
       isInitialized = true;
       notifyListeners();
@@ -69,9 +77,51 @@ class IdeController extends ChangeNotifier {
     }
   }
 
-  void setNavIndex(int index) {
-    currentNavIndex = index;
+  void setHubTab(HubTab tab) {
+    currentHubTab = tab;
     notifyListeners();
+  }
+
+  void setWorkspaceTab(ProjectWorkspaceTab tab) {
+    currentWorkspaceTab = tab;
+    notifyListeners();
+  }
+
+  void enterProjectWorkspace({
+    ProjectWorkspaceTab tab = ProjectWorkspaceTab.editor,
+  }) {
+    if (activeProject == null) return;
+    isInsideProject = true;
+    currentWorkspaceTab = tab;
+    notifyListeners();
+  }
+
+  Future<void> exitProjectWorkspace() async {
+    _autoSaveTimer?.cancel();
+    await saveAllTabs();
+    isInsideProject = false;
+    currentHubTab = HubTab.projects;
+    notifyListeners();
+  }
+
+  Future<void> openSettingsFromProject() async {
+    _autoSaveTimer?.cancel();
+    await saveAllTabs();
+    isInsideProject = false;
+    currentHubTab = HubTab.settings;
+    notifyListeners();
+  }
+
+  Future<void> openActiveProjectInAiStudio() async {
+    if (activeProject != null) {
+      enterProjectWorkspace(tab: ProjectWorkspaceTab.aiStudio);
+    } else if (projects.isNotEmpty) {
+      await openProject(
+        projects.first,
+        enterWorkspace: true,
+        initialTab: ProjectWorkspaceTab.aiStudio,
+      );
+    }
   }
 
   Future<void> refreshProjects() async {
@@ -90,7 +140,11 @@ class IdeController extends ChangeNotifier {
         template: template,
       );
       await refreshProjects();
-      await openProject(created, switchToEditor: true);
+      await openProject(
+        created,
+        enterWorkspace: true,
+        initialTab: ProjectWorkspaceTab.editor,
+      );
     } catch (e) {
       errorMessage = 'No se pudo crear el proyecto: $e';
     } finally {
@@ -101,53 +155,67 @@ class IdeController extends ChangeNotifier {
 
   Future<void> removeProject(ProjectSummary project) async {
     await deleteProjectCmd(projectDir: project.path);
+    _chatHistoriesByProject.remove(project.path);
     if (activeProject?.path == project.path) {
       activeProject = null;
       openTabs.clear();
       activeTabIndex = -1;
       projectFiles = [];
+      isInsideProject = false;
     }
     await refreshProjects();
     if (activeProject == null && projects.isNotEmpty) {
-      await openProject(projects.first, switchToEditor: false);
+      await openProject(projects.first, enterWorkspace: false);
     }
     notifyListeners();
   }
 
   Future<void> openProject(
     ProjectSummary project, {
-    bool switchToEditor = true,
+    bool enterWorkspace = true,
+    ProjectWorkspaceTab initialTab = ProjectWorkspaceTab.editor,
   }) async {
-    activeProject = project;
-    openTabs.clear();
-    activeTabIndex = -1;
-    consoleLogs.clear();
+    final sameProjectAlreadyLoaded =
+        activeProject?.path == project.path && projectFiles.isNotEmpty;
 
-    await refreshProjectFiles();
+    if (!sameProjectAlreadyLoaded) {
+      _autoSaveTimer?.cancel();
+      await saveAllTabs();
 
-    // Abre index.html por defecto si existe, o el primer archivo disponible.
-    final defaultFile = projectFiles.firstWhere(
-      (f) => !f.isDir && f.relativePath == 'index.html',
-      orElse: () => projectFiles.firstWhere(
-        (f) => !f.isDir,
-        orElse: () => const FileNode(
-          relativePath: '',
-          name: '',
-          isDir: true,
-          sizeBytes: 0,
-          language: 'plaintext',
+      activeProject = project;
+      openTabs.clear();
+      activeTabIndex = -1;
+      consoleLogs.clear();
+
+      await refreshProjectFiles();
+
+      // Abre index.html por defecto si existe, o el primer archivo disponible.
+      final defaultFile = projectFiles.firstWhere(
+        (f) => !f.isDir && f.relativePath == 'index.html',
+        orElse: () => projectFiles.firstWhere(
+          (f) => !f.isDir,
+          orElse: () => const FileNode(
+            relativePath: '',
+            name: '',
+            isDir: true,
+            sizeBytes: 0,
+            language: 'plaintext',
+          ),
         ),
-      ),
-    );
+      );
 
-    if (!defaultFile.isDir && defaultFile.relativePath.isNotEmpty) {
-      await openFileTab(defaultFile);
+      if (!defaultFile.isDir && defaultFile.relativePath.isNotEmpty) {
+        await openFileTab(defaultFile);
+      }
+
+      await startOrRefreshPreview();
+    } else if (initialTab == ProjectWorkspaceTab.preview) {
+      await startOrRefreshPreview();
     }
 
-    await startOrRefreshPreview();
-
-    if (switchToEditor) {
-      currentNavIndex = 1;
+    if (enterWorkspace) {
+      isInsideProject = true;
+      currentWorkspaceTab = initialTab;
     }
     notifyListeners();
   }
@@ -372,12 +440,41 @@ class IdeController extends ChangeNotifier {
     notifyListeners();
   }
 
+  String _formatTurnForAiHistory(AiChatTurn turn) {
+    final text = turn.text.trim();
+    if (turn.isUser || turn.proposedFiles.isEmpty) {
+      return text;
+    }
+    final fileNames = turn.proposedFiles.map((f) => f.relativePath).join(', ');
+    final status = turn.applied ? 'aplicados' : 'propuestos';
+    if (text.isEmpty) {
+      return '[Archivos $status: $fileNames]';
+    }
+    return '$text\n[Archivos $status en este turno: $fileNames]';
+  }
+
   Future<void> sendAiPrompt(String prompt) async {
     final proj = activeProject;
     if (proj == null) return;
     await saveAllTabs();
 
-    chatHistory.add(
+    final historyList = _chatHistoriesByProject.putIfAbsent(
+      proj.path,
+      () => [],
+    );
+
+    final priorHistory = historyList
+        .where((turn) => !turn.isError)
+        .map(
+          (turn) => AiChatHistoryMessage(
+            isUser: turn.isUser,
+            content: _formatTurnForAiHistory(turn),
+          ),
+        )
+        .where((m) => m.content.trim().isNotEmpty)
+        .toList();
+
+    historyList.add(
       AiChatTurn(
         isUser: true,
         text: prompt,
@@ -397,10 +494,11 @@ class IdeController extends ChangeNotifier {
           userPrompt: prompt,
           projectDir: proj.path,
           activeFilePath: activeTab?.relativePath ?? '',
+          chatHistory: priorHistory,
         ),
       );
 
-      chatHistory.add(
+      historyList.add(
         AiChatTurn(
           isUser: false,
           text: response.explanation,
@@ -409,7 +507,7 @@ class IdeController extends ChangeNotifier {
         ),
       );
     } catch (e) {
-      chatHistory.add(
+      historyList.add(
         AiChatTurn(
           isUser: false,
           text: e.toString(),
@@ -425,8 +523,14 @@ class IdeController extends ChangeNotifier {
 
   Future<void> applyAiTurnChanges(int turnIndex) async {
     final proj = activeProject;
-    if (proj == null || turnIndex < 0 || turnIndex >= chatHistory.length) return;
-    final turn = chatHistory[turnIndex];
+    if (proj == null) return;
+    final historyList = _chatHistoriesByProject[proj.path];
+    if (historyList == null ||
+        turnIndex < 0 ||
+        turnIndex >= historyList.length) {
+      return;
+    }
+    final turn = historyList[turnIndex];
     if (turn.proposedFiles.isEmpty) return;
 
     await applyAiFileChangesCmd(
@@ -434,7 +538,7 @@ class IdeController extends ChangeNotifier {
       changes: turn.proposedFiles,
     );
 
-    chatHistory[turnIndex] = turn.copyWith(applied: true);
+    historyList[turnIndex] = turn.copyWith(applied: true);
 
     // Actualiza pestañas abiertas que hayan sido modificadas por la AI.
     for (final change in turn.proposedFiles) {

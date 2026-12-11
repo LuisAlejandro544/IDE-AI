@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Script `build_debug_apk.sh`:
-# Orquesta la compilación completa del APK Debug (32 y 64 bits) de AmberCode IDE:
+# Orquesta la compilación completa de los 2 APKs Debug ARM (32 bits y 64 bits) de AmberCode IDE:
 # 1. Instala `flutter_rust_bridge_codegen` si no está en la caché de Cargo.
 # 2. Descarga dependencias de Flutter/Dart (`flutter pub get`).
 # 3. Genera los puentes FFI entre Rust y Dart (`flutter_rust_bridge_codegen generate`).
 # 4. Descarga crates, verifica y ejecuta las pruebas unitarias de Rust (`rust_unit_tests.sh`).
 # 5. Ejecuta análisis estático y pruebas unitarias en Flutter (`flutter analyze`, `flutter test`).
-# 6. Prepara Gradle Wrapper y compila el APK Debug con soporte 32/64 bits (`flutter build apk --debug`).
+# 6. Prepara Gradle Wrapper y compila los APKs Debug separados para `armeabi-v7a` y `arm64-v8a` (omitiendo x86/x86_64).
 
 set -euo pipefail
 
@@ -36,14 +36,22 @@ flutter test
 echo "==> [5/6] Preparando entorno Android Gradle"
 bash "${SCRIPT_DIR}/prepare_android_gradle.sh"
 
-echo "==> [6/6] Compilando APK Debug (incluye cargo-ndk para 32 y 64 bits)"
-flutter build apk --debug
+echo "==> [6/6] Compilando APKs Debug divididos (ARM 32 y 64 bits, sin arquitecturas de PC)"
+rm -rf "${APP_ROOT}/android/app/src/main/jniLibs/x86" "${APP_ROOT}/android/app/src/main/jniLibs/x86_64"
+flutter build apk --debug --split-per-abi --target-platform android-arm,android-arm64
 
-APK_PATH="${APP_ROOT}/build/app/outputs/flutter-apk/app-debug.apk"
-if [[ ! -f "${APK_PATH}" ]]; then
-  echo "Error: No se generó ${APK_PATH}" >&2
+APK_64_PATH="${APP_ROOT}/build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk"
+APK_32_PATH="${APP_ROOT}/build/app/outputs/flutter-apk/app-armeabi-v7a-debug.apk"
+
+if [[ ! -f "${APK_64_PATH}" ]]; then
+  echo "Error: No se generó el APK de 64 bits en ${APK_64_PATH}" >&2
   exit 1
 fi
 
-echo "==> APK Debug compilado correctamente: ${APK_PATH}"
-ls -lh "${APK_PATH}"
+if [[ ! -f "${APK_32_PATH}" ]]; then
+  echo "Error: No se generó el APK de 32 bits en ${APK_32_PATH}" >&2
+  exit 1
+fi
+
+echo "==> APKs Debug compilados correctamente:"
+ls -lh "${APK_64_PATH}" "${APK_32_PATH}"

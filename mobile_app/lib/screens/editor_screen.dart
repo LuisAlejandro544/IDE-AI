@@ -3,6 +3,7 @@
 // barra de símbolos táctiles sobre el teclado y acceso por popups al explorador y diagnósticos.
 
 import 'package:material_ui/material_ui.dart';
+import '../models/ide_models.dart';
 import '../services/ide_controller.dart';
 import '../theme/apothecary_theme.dart';
 import '../widgets/file_explorer_sheet.dart';
@@ -147,7 +148,12 @@ class _EditorScreenState extends State<EditorScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        titleSpacing: 12,
+        leading: IconButton(
+          tooltip: 'Volver a Proyectos',
+          onPressed: () => c.exitProjectWorkspace(),
+          icon: const Icon(Icons.arrow_back_rounded),
+        ),
+        titleSpacing: 0,
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -211,7 +217,7 @@ class _EditorScreenState extends State<EditorScreen> {
               ),
               onPressed: () async {
                 await c.startOrRefreshPreview();
-                c.setNavIndex(3);
+                c.setWorkspaceTab(ProjectWorkspaceTab.preview);
               },
               icon: const Icon(Icons.play_arrow_rounded),
             ),
@@ -221,7 +227,7 @@ class _EditorScreenState extends State<EditorScreen> {
       body: c.activeProject == null
           ? Center(
               child: ElevatedButton(
-                onPressed: () => c.setNavIndex(0),
+                onPressed: () => c.exitProjectWorkspace(),
                 child: const Text('Seleccionar un proyecto'),
               ),
             )

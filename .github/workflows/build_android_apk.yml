@@ -14,7 +14,7 @@ on:
 
 jobs:
   build-debug-apk:
-    name: Build Debug APK (32 & 64 bit with Cache)
+    name: Build Debug APKs (ARM 32-bit & 64-bit Split)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -56,20 +56,18 @@ jobs:
           restore-keys: |
             dart-tool-${{ runner.os }}-
 
-      - name: Setup Rust (stable) with 32-bit & 64-bit Android targets
+      - name: Setup Rust (stable) with ARM 32-bit & 64-bit Android targets
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: |
             aarch64-linux-android
             armv7-linux-androideabi
-            x86_64-linux-android
-            i686-linux-android
 
       - name: Cache Rust dependencies & Android NDK target artifacts
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: "mobile_app/rust"
-          prefix-key: "ambercode-rust-android-debug"
+          prefix-key: "ambercode-rust-android-arm-split-debug"
 
       - name: Cache Cargo CLI tools (cargo-ndk, cargo-expand & flutter_rust_bridge_codegen)
         uses: actions/cache@v5
@@ -86,11 +84,19 @@ jobs:
         with:
           tool: cargo-ndk,cargo-binstall,cargo-expand
 
-      - name: Run full Debug APK build script (Flutter + Rust + NDK)
+      - name: Run split Debug APK build script (ARM 32 & 64 bit)
         run: bash scripts/build_debug_apk.sh
 
-      - name: Upload Debug APK Artifact
+      - name: Upload Debug APK Artifact (64-bit arm64-v8a)
         uses: actions/upload-artifact@v5
         with:
-          name: ambercode-debug-apk
-          path: mobile_app/build/app/outputs/flutter-apk/app-debug.apk
+          name: ambercode-debug-apk-64bit-arm64-v8a
+          path: mobile_app/build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk
+          if-no-files-found: error
+
+      - name: Upload Debug APK Artifact (32-bit armeabi-v7a)
+        uses: actions/upload-artifact@v5
+        with:
+          name: ambercode-debug-apk-32bit-armeabi-v7a
+          path: mobile_app/build/app/outputs/flutter-apk/app-armeabi-v7a-debug.apk
+          if-no-files-found: error

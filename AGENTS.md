@@ -12,7 +12,7 @@ Instrucciones operativas obligatorias para cualquier agente o desarrollador asis
    - No reemplazar funciones implementadas en Rust por fallbacks en Dart o Kotlin.
 2. **Mantener pantallas independientes**:
    - No amontonar editor, explorador, chat AI, consola y vista previa en una sola vista.
-   - Usar las 5 pantallas dedicadas (`ProjectsScreen`, `EditorScreen`, `AiStudioScreen`, `PreviewScreen`, `SettingsScreen`) y recurrir a popups/bottom sheets solo para subflujos puntuales (ej. `FileExplorerSheet`, `NewProjectModal`).
+   - Separar la navegación en dos niveles: Hub principal (`ProjectsScreen`, `SettingsScreen`) y espacio de proyecto (`EditorScreen`, `AiStudioScreen`, `PreviewScreen` con botón atrás), recurriendo a popups/bottom sheets solo para subflujos puntuales (ej. `FileExplorerSheet`, `NewProjectModal`).
 3. **No alterar el diseño sin solicitud expresa**:
    - Conservar la paleta cálida (*Apothecary Forge*: carbón `#121614`, ámbar `#F5A623`, esmeralda `#2ECC71`, coral `#FF6B5B`).
    - Prohibido introducir azules, morados o tonos lavados/apagados.
@@ -30,7 +30,7 @@ Instrucciones operativas obligatorias para cualquier agente o desarrollador asis
 
 ## 3. Reglas para Android, Scripts y CI/CD
 
-- Cualquier cambio en Android debe preservar soporte simultáneo para **32 bits** (`armeabi-v7a`, `x86`) y **64 bits** (`arm64-v8a`, `x86_64`).
+- Cualquier cambio en Android debe preservar soporte separado para móviles ARM de **32 bits** (`armeabi-v7a`) y **64 bits** (`arm64-v8a`), omitiendo arquitecturas de PC (`x86`, `x86_64`) y generando 2 APKs divididos por ABI.
 - `android/app/build.gradle.kts` debe mantener la tarea `buildRustNdk` vinculada a `preBuild`.
 - El usuario compila desde GitHub Actions sin PC: cualquier nuevo paso de build debe quedar automatizado dentro de `mobile_app/scripts/*.sh` y `.github/workflows/build_android_apk.yml`, conservando las cachés de Flutter, Rust y Gradle.
 

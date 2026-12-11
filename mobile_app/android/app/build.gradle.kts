@@ -1,7 +1,7 @@
 // Configuración de la app Android para AmberCode IDE.
 // Incluye compilación nativa de Rust mediante `cargo-ndk` integrada directamente en `preBuild`
-// para las arquitecturas de 32 bits (armeabi-v7a, x86) y 64 bits (arm64-v8a, x86_64),
-// lista para generar APKs universales o divididos para Uptodown / instalación directa.
+// únicamente para arquitecturas móviles ARM de 32 bits (armeabi-v7a) y 64 bits (arm64-v8a),
+// omitiendo arquitecturas de PC (x86 / x86_64) para generar APKs divididos por ABI.
 
 plugins {
     id("com.android.application")
@@ -26,11 +26,6 @@ android {
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
-
-        // Soporte explícito para arquitecturas de 32 y 64 bits.
-        ndk {
-            abiFilters.addAll(listOf("armeabi-v7a", "arm64-v8a", "x86", "x86_64"))
-        }
     }
 
     buildTypes {
@@ -49,17 +44,19 @@ kotlin {
     }
 }
 
-// Tarea Gradle que compila obligatoriamente la librería Rust para 32-bit y 64-bit antes de empaquetar el APK.
+// Tarea Gradle que compila la librería Rust solo para móviles ARM (32-bit y 64-bit) antes de empaquetar los APKs.
 tasks.register<Exec>("buildRustNdk") {
     group = "rust"
-    description = "Compila rust_lib_ambercode (.so) para armeabi-v7a, arm64-v8a, x86 y x86_64 usando cargo-ndk."
+    description = "Compila rust_lib_ambercode (.so) para armeabi-v7a y arm64-v8a usando cargo-ndk."
     workingDir = file("../../rust")
+    doFirst {
+        delete(file("../android/app/src/main/jniLibs/x86"))
+        delete(file("../android/app/src/main/jniLibs/x86_64"))
+    }
     commandLine(
         "cargo", "ndk",
         "-t", "armeabi-v7a",
         "-t", "arm64-v8a",
-        "-t", "x86",
-        "-t", "x86_64",
         "-o", "../android/app/src/main/jniLibs",
         "build", "--release"
     )

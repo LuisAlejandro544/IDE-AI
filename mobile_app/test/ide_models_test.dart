@@ -23,4 +23,16 @@ void main() {
     expect(tab.fileName, 'button.js');
     expect(tab.isDirty, isFalse);
   });
+
+  test('HubTab y ProjectWorkspaceTab separan el hub principal del espacio de proyecto', () {
+    expect(HubTab.values, [HubTab.projects, HubTab.settings]);
+    expect(
+      ProjectWorkspaceTab.values,
+      [
+        ProjectWorkspaceTab.editor,
+        ProjectWorkspaceTab.aiStudio,
+        ProjectWorkspaceTab.preview,
+      ],
+    );
+  });
 }

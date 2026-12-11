@@ -27,8 +27,9 @@ Todo el flujo de red y análisis de respuestas se ejecuta de forma asíncrona en
 
 ## 3. Empaquetado de Contexto del Proyecto
 
-Antes de consultar al modelo, `workspace::load_project_context_files` recolecta los archivos de texto del proyecto activo (con un límite seguro de **40,000 caracteres** por petición para evitar desbordar el presupuesto de tokens del usuario) e incluye:
+Antes de consultar al modelo, `workspace::load_project_context_files` recolecta los archivos de texto del proyecto activo (con un límite seguro de **40,000 caracteres** por petición para evitar desbordar el presupuesto de tokens del usuario) y `ai_agent.rs` envía junto con la instrucción actual:
 
+- El historial previo de conversación de ese proyecto (`chat_history`), normalizado con un límite de turnos y caracteres para mantener continuidad entre mensajes sin desperdiciar tokens.
 - La ruta del archivo abierto actualmente en el Editor (`active_file_path`).
 - El contenido actual de los archivos del proyecto (`index.html`, `styles.css`, `app.js`, etc.).
 - La instrucción en lenguaje natural escrita por el usuario en `AiStudioScreen`.

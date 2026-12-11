@@ -3,6 +3,7 @@
 // tarjetas detalladas de cada proyecto y acciones para abrir en el editor, exportar a ZIP o eliminar.
 
 import 'package:material_ui/material_ui.dart';
+import '../models/ide_models.dart';
 import '../services/ide_controller.dart';
 import '../src/rust/api/models.dart';
 import '../theme/apothecary_theme.dart';
@@ -71,7 +72,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
         actions: [
           IconButton(
             tooltip: 'Configurar API Key',
-            onPressed: () => c.setNavIndex(4),
+            onPressed: () => c.setHubTab(HubTab.settings),
             icon: Icon(
               c.aiSettings.hasApiKey
                   ? Icons.vpn_key_rounded
@@ -105,8 +106,8 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
               projectCount: c.projects.length,
               activeProjectName: c.activeProject?.name ?? 'Ninguno',
               hasApiKey: c.aiSettings.hasApiKey,
-              onOpenAi: () => c.setNavIndex(2),
-              onOpenSettings: () => c.setNavIndex(4),
+              onOpenAi: () => c.openActiveProjectInAiStudio(),
+              onOpenSettings: () => c.setHubTab(HubTab.settings),
             ),
             const SizedBox(height: 16),
             TextField(
@@ -179,11 +180,16 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                   child: _ProjectCard(
                     project: proj,
                     isActive: c.activeProject?.path == proj.path,
-                    onOpenEditor: () => c.openProject(proj, switchToEditor: true),
-                    onOpenPreview: () async {
-                      await c.openProject(proj, switchToEditor: false);
-                      c.setNavIndex(3);
-                    },
+                    onOpenEditor: () => c.openProject(
+                      proj,
+                      enterWorkspace: true,
+                      initialTab: ProjectWorkspaceTab.editor,
+                    ),
+                    onOpenPreview: () => c.openProject(
+                      proj,
+                      enterWorkspace: true,
+                      initialTab: ProjectWorkspaceTab.preview,
+                    ),
                     onExportZip: () => c.exportProjectAsZip(proj),
                     onDelete: () => _confirmDelete(proj),
                   ),

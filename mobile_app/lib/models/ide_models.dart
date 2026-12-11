@@ -4,6 +4,12 @@
 
 import '../src/rust/api/models.dart';
 
+/// Pestañas de la pantalla principal (Hub): solo Proyectos y Ajustes.
+enum HubTab { projects, settings }
+
+/// Pestañas disponibles al entrar dentro de un proyecto.
+enum ProjectWorkspaceTab { editor, aiStudio, preview }
+
 /// Configuración de API Key propia del usuario y proveedor AI seleccionado.
 class UserAiSettings {
   final AiProviderKind provider;

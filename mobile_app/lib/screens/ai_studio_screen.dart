@@ -96,24 +96,74 @@ class _AiStudioScreenState extends State<AiStudioScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('AI Studio'),
-        actions: [
-          TextButton.icon(
-            onPressed: () => c.setNavIndex(4),
-            icon: Icon(
-              hasKey ? Icons.verified_user_rounded : Icons.vpn_key_rounded,
-              size: 18,
-              color: hasKey ? ApothecaryColors.emerald : ApothecaryColors.coral,
+        leading: IconButton(
+          tooltip: 'Volver a Proyectos',
+          onPressed: () => c.exitProjectWorkspace(),
+          icon: const Icon(Icons.arrow_back_rounded),
+        ),
+        titleSpacing: 0,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'AI Studio',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
             ),
-            label: Text(
-              hasKey ? c.aiSettings.model : 'Sin API Key',
-              style: TextStyle(
-                color: hasKey
-                    ? ApothecaryColors.textSecondary
-                    : ApothecaryColors.coral,
+            if (c.activeProject != null)
+              Text(
+                c.activeProject!.name,
+                style: const TextStyle(
+                  fontSize: 11,
+                  color: ApothecaryColors.textSecondary,
+                ),
+                overflow: TextOverflow.ellipsis,
+              ),
+          ],
+        ),
+        actions: [
+          if (hasKey)
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: ApothecaryColors.bgElevated,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: ApothecaryColors.borderHairline),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.verified_user_rounded,
+                      size: 15,
+                      color: ApothecaryColors.emerald,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      c.aiSettings.model,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: ApothecaryColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else
+            TextButton.icon(
+              onPressed: () => c.openSettingsFromProject(),
+              icon: const Icon(
+                Icons.vpn_key_rounded,
+                size: 18,
+                color: ApothecaryColors.coral,
+              ),
+              label: const Text(
+                'Sin API Key',
+                style: TextStyle(color: ApothecaryColors.coral),
               ),
             ),
-          ),
         ],
       ),
       body: Column(
@@ -142,9 +192,9 @@ class _AiStudioScreenState extends State<AiStudioScreen> {
                     ),
                   ),
                   TextButton(
-                    onPressed: () => c.setNavIndex(4),
+                    onPressed: () => c.openSettingsFromProject(),
                     child: const Text(
-                      'Configurar',
+                      'Ir a Ajustes',
                       style: TextStyle(
                         color: ApothecaryColors.amber,
                         fontWeight: FontWeight.w700,
@@ -241,7 +291,8 @@ class _AiStudioScreenState extends State<AiStudioScreen> {
                         turn: turn,
                         onPreviewFile: _showCodePreviewModal,
                         onApplyChanges: () => c.applyAiTurnChanges(idx),
-                        onOpenPreview: () => c.setNavIndex(3),
+                        onOpenPreview: () =>
+                            c.setWorkspaceTab(ProjectWorkspaceTab.preview),
                       );
                     },
                   ),

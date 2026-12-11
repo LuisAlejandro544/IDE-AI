@@ -48,16 +48,16 @@ Restricción explícita de diseño: **no utilizar colores azules, morados ni ton
 - **Acciones / Funciones / Errores**: `#FF6B5B` (Coral)
 - **Constantes / Números**: `#E5C158` (Miel dorada)
 
-La navegación está dividida en **5 pantallas separadas** (`Proyectos`, `Editor`, `AI Studio`, `Preview`, `Ajustes`) apoyadas por modales puntuales (Explorador de archivos, Diagnósticos, Nuevo Proyecto, Vista previa de archivo AI) para mantener el flujo limpio en pantallas móviles.
+La navegación está separada en dos niveles: pantalla principal (**Proyectos** y **Ajustes**) y espacio de trabajo al entrar a un proyecto (**Editor**, **AI Studio** y **Preview**, con botón atrás para volver a Proyectos), apoyada por modales puntuales (Explorador de archivos, Diagnósticos, Nuevo Proyecto, Vista previa de archivo AI).
 
 ---
 
 ## 5. Compilación Android y Flujo sin PC
 
-- **Arquitecturas soportadas (32 y 64 bits)**: `armeabi-v7a`, `arm64-v8a`, `x86`, `x86_64`.
-- **Integración Gradle**: `android/app/build.gradle.kts` registra la tarea `buildRustNdk` en `preBuild` ejecutando `cargo ndk` para compilar `librust_lib_ambercode.so` en todas las ABIs.
+- **Arquitecturas móviles soportadas (32 y 64 bits ARM)**: `armeabi-v7a` y `arm64-v8a` (se omiten `x86` y `x86_64`).
+- **Integración Gradle**: `android/app/build.gradle.kts` registra la tarea `buildRustNdk` en `preBuild` ejecutando `cargo ndk` para compilar `librust_lib_ambercode.so` para `armeabi-v7a` y `arm64-v8a`, y Flutter genera 2 APKs divididos por ABI (`--split-per-abi`).
 - **Red local segura**: `network_security_config.xml` permite tráfico HTTP sin TLS únicamente hacia `127.0.0.1` y `localhost` para la vista previa local, manteniendo HTTPS obligatorio para cualquier API externa.
-- **Distribución**: Orientado a instalación directa de APK o tiendas de terceros (como Uptodown), compilado automáticamente en GitHub Actions mediante `mobile_app/scripts/*.sh`.
+- **Distribución**: Orientado a instalación directa de APK o tiendas de terceros (como Uptodown), compilado automáticamente en GitHub Actions mediante `mobile_app/scripts/*.sh` en dos artefactos separados (64 bits y 32 bits).
 
 ---
 

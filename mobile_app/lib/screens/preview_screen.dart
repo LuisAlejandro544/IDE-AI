@@ -86,7 +86,16 @@ class _PreviewScreenState extends State<PreviewScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Vista Previa'),
+        leading: IconButton(
+          tooltip: 'Volver a Proyectos',
+          onPressed: () => c.exitProjectWorkspace(),
+          icon: const Icon(Icons.arrow_back_rounded),
+        ),
+        titleSpacing: 0,
+        title: const Text(
+          'Preview',
+          overflow: TextOverflow.ellipsis,
+        ),
         actions: [
           SegmentedButton<PreviewViewport>(
             showSelectedIcon: false,

@@ -6,7 +6,7 @@ Este archivo describe la organización modular de todo el repositorio. La aplica
 .
 ├── .github/
 │   └── workflows/
-│       └── build_android_apk.yml          # Workflow CI/CD con caché para compilar APK Debug (32 y 64 bits)
+│       └── build_android_apk.yml          # Workflow CI/CD con caché para compilar 2 APKs Debug ARM (64 y 32 bits)
 │
 ├── mobile_app/                            # Aplicación móvil nativa (Flutter + Dart + Rust)
 │   ├── README.md                          # Resumen técnico específico de la app móvil
@@ -18,7 +18,7 @@ Este archivo describe la organización modular de todo el repositorio. La aplica
 │   │   ├── setup_android_sdk.sh           # Acepta licencias SDK, valida platform-tools y NDK 27+
 │   │   ├── rust_unit_tests.sh             # Ejecuta cargo fetch, cargo check, cargo test y cargo clean
 │   │   ├── prepare_android_gradle.sh      # Genera android/local.properties y gradlew si falta
-│   │   └── build_debug_apk.sh             # Orquesta dependencias, FFI, tests y flutter build apk --debug
+│   │   └── build_debug_apk.sh             # Orquesta dependencias, FFI, tests y flutter build apk --debug --split-per-abi
 │   │
 │   ├── rust/                              # Motor nativo de AmberCode en Rust
 │   │   ├── Cargo.toml                     # Crates Rust (flutter_rust_bridge, tokio, reqwest, rustls, serde)
@@ -49,7 +49,7 @@ Este archivo describe la organización modular de todo el repositorio. La aplica
 │   │   │   ├── file_explorer_sheet.dart   # Modal explorador de archivos y carpetas del proyecto
 │   │   │   └── new_project_modal.dart     # Diálogo selector de plantillas web
 │   │   └── screens/
-│   │       ├── home_shell.dart            # Navegación inferior entre las 5 pantallas independientes
+│   │       ├── home_shell.dart            # Navegación en 2 niveles: Hub (Proyectos/Ajustes) y Proyecto (Editor/AI/Preview)
 │   │       ├── projects_screen.dart       # Pantalla 1: Hub de proyectos y exportación ZIP
 │   │       ├── editor_screen.dart         # Pantalla 2: Editor de código con pestañas y diagnósticos
 │   │       ├── ai_studio_screen.dart      # Pantalla 3: Chat AI Studio y aplicación de archivos
@@ -62,7 +62,7 @@ Este archivo describe la organización modular de todo el repositorio. La aplica
 │   │   ├── gradle.properties              # Parámetros JVM y AndroidX
 │   │   ├── gradle/wrapper/                # Configuración del Gradle Wrapper 8.10.2
 │   │   └── app/
-│   │       ├── build.gradle.kts           # ABIs 32/64 bits + tarea `buildRustNdk` enganchada a `preBuild`
+│   │       ├── build.gradle.kts           # ABIs ARM 32/64 bits + tarea `buildRustNdk` enganchada a `preBuild`
 │   │       └── src/main/
 │   │           ├── AndroidManifest.xml    # Permiso INTERNET y configuración de red local
 │   │           ├── kotlin/com/ambercode/ide/MainActivity.kt
