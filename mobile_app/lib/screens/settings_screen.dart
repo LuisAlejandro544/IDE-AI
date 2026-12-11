@@ -47,25 +47,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void _switchProvider(AiProviderKind kind) {
     setState(() {
       _provider = kind;
-      if (kind == AiProviderKind.geminiRest) {
-        if (_modelController.text.contains('gpt') ||
-            _modelController.text.trim().isEmpty) {
-          _modelController.text = 'gemini-2.5-flash';
-        }
-        if (_baseUrlController.text.contains('openai') ||
-            _baseUrlController.text.trim().isEmpty) {
-          _baseUrlController.text =
-              'https://generativelanguage.googleapis.com';
-        }
-      } else {
-        if (_modelController.text.contains('gemini') ||
-            _modelController.text.trim().isEmpty) {
-          _modelController.text = 'gpt-4o-mini';
-        }
-        if (_baseUrlController.text.contains('googleapis') ||
-            _baseUrlController.text.trim().isEmpty) {
-          _baseUrlController.text = 'https://api.openai.com/v1';
-        }
+      final currentModel = _modelController.text.trim().toLowerCase();
+      final currentUrl = _baseUrlController.text.trim().toLowerCase();
+
+      final isDefaultOrEmptyModel = currentModel.isEmpty ||
+          currentModel.contains('gemini') ||
+          currentModel.contains('gpt-') ||
+          currentModel.contains('minimax-m3') ||
+          currentModel.contains('deepseek') ||
+          currentModel.contains('qwen3-coder');
+
+      final isKnownProviderUrl = currentUrl.isEmpty ||
+          currentUrl.contains('googleapis.com') ||
+          currentUrl.contains('api.openai.com') ||
+          currentUrl.contains('integrate.api.nvidia.com');
+
+      if (isDefaultOrEmptyModel) {
+        _modelController.text = UserAiSettings.defaultModelFor(kind);
+      }
+      if (isKnownProviderUrl) {
+        _baseUrlController.text = UserAiSettings.defaultBaseUrlFor(kind);
       }
     });
   }
@@ -77,6 +78,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         apiKey: _apiKeyController.text.trim(),
         model: _modelController.text.trim(),
         baseUrl: _baseUrlController.text.trim(),
+        reasoningEffort: widget.controller.aiSettings.reasoningEffort,
       ),
     );
     await widget.controller.saveEditorPreferences(_prefs);
@@ -103,6 +105,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    const nimPresets = [
+      'minimaxai/minimax-m3.1-flash',
+      'deepseek-ai/deepseek-v3.2',
+      'qwen/qwen3-coder-480b-a35b-instruct',
+    ];
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Ajustes y API Key'),
@@ -165,6 +173,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ],
           ),
+          const SizedBox(height: 10),
+          _ProviderCard(
+            title: 'NVIDIA NIM (Catálogo Debug)',
+            subtitle:
+                'Ideal para pruebas sin límites estrictos · minimaxai/minimax-m3.1-flash',
+            selected: _provider == AiProviderKind.nvidiaNim,
+            accent: ApothecaryColors.honey,
+            onTap: () => _switchProvider(AiProviderKind.nvidiaNim),
+          ),
           const SizedBox(height: 16),
           TextField(
             controller: _apiKeyController,
@@ -173,7 +190,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
               labelText: 'Tu API Key Personal',
               hintText: _provider == AiProviderKind.geminiRest
                   ? 'AIza...'
-                  : 'sk-...',
+                  : (_provider == AiProviderKind.nvidiaNim
+                      ? 'nvapi-...'
+                      : 'sk-...'),
               suffixIcon: IconButton(
                 onPressed: () => setState(() => _obscureKey = !_obscureKey),
                 icon: Icon(
@@ -183,20 +202,67 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
           ),
+          if (_provider == AiProviderKind.nvidiaNim) ...[
+            const SizedBox(height: 8),
+            const Text(
+              'Usa tu API Key de build.nvidia.com (empieza por nvapi-...). '
+              'Puedes ajustar el nivel de razonamiento directo desde el chat de AI Studio.',
+              style: TextStyle(
+                fontSize: 12,
+                height: 1.35,
+                color: ApothecaryColors.honey,
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
           TextField(
             controller: _modelController,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               labelText: 'Modelo AI',
-              hintText: 'Ej: gemini-2.5-flash o gpt-4o-mini',
+              hintText: _provider == AiProviderKind.nvidiaNim
+                  ? 'Ej: minimaxai/minimax-m3.1-flash'
+                  : 'Ej: gemini-2.5-flash o gpt-4o-mini',
             ),
           ),
+          if (_provider == AiProviderKind.nvidiaNim) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: nimPresets.map((preset) {
+                final isSelected = _modelController.text.trim() == preset;
+                return OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 34),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    foregroundColor: isSelected
+                        ? ApothecaryColors.honey
+                        : ApothecaryColors.textSecondary,
+                    side: BorderSide(
+                      color: isSelected
+                          ? ApothecaryColors.honey
+                          : ApothecaryColors.borderHairline,
+                    ),
+                  ),
+                  onPressed: () {
+                    setState(() {
+                      _modelController.text = preset;
+                    });
+                  },
+                  child: Text(
+                    preset,
+                    style: ApothecaryTheme.monoStyle(fontSize: 11),
+                  ),
+                );
+              }).toList(),
+            ),
+          ],
           const SizedBox(height: 12),
           TextField(
             controller: _baseUrlController,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               labelText: 'URL Base del Endpoint',
-              hintText: 'https://generativelanguage.googleapis.com',
+              hintText: UserAiSettings.defaultBaseUrlFor(_provider),
             ),
           ),
           const SizedBox(height: 24),

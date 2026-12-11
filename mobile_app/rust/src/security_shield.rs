@@ -22,7 +22,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tar::Archive;
 use zip::ZipArchive;
@@ -486,7 +486,7 @@ fn split_pip_spec(spec: &str) -> Option<(String, Option<String>)> {
         return Some((name, clean_exact_version(&ver)));
     }
     let name = no_extras
-        .split([">=", "<=", "~=", "!=", ">", "<", ";"])
+        .split(|c: char| matches!(c, '>' | '<' | '=' | '~' | '!' | ';'))
         .next()
         .unwrap_or("")
         .trim()

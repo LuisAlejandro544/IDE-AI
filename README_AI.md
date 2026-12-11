@@ -21,13 +21,19 @@ En lugar de limitarse a sugerir texto plano o reescribir todo el proyecto en cad
 Todo el ciclo HTTP y de ejecución de herramientas corre de forma nativa en `mobile_app/rust/src/ai_agent.rs`:
 
 - **Almacenamiento de clave**: La API Key ingresada en `SettingsScreen` se guarda cifrada con `flutter_secure_storage` y solo se lee en memoria al enviar la solicitud.
-- **Proveedores compatibles con Tool Calling**:
-  - **Gemini REST API** (`AiProviderKind::GeminiRest`): Usa `/v1beta/models/{modelo}:generateContent` con `tools.function_declarations`, enviando `functionResponse` en rondas sucesivas y preservando el turno completo del modelo (`thoughtSignature` e `id`) mientras filtra partes internas `thought: true` de la respuesta visible.
-  - **OpenAI Compatible** (`AiProviderKind::OpenAiCompatible`): Usa `{base_url}/chat/completions` con `tools` (`type: "function"`), `tool_choice: "auto"` y respuestas `role: "tool"`.
+- **Proveedores compatibles con Streaming SSE + Tool Calling**:
+  - **Gemini REST API** (`AiProviderKind::GeminiRest`): Usa `/v1beta/models/{modelo}:streamGenerateContent?alt=sse` (con respaldo automático `:generateContent`), `tools.function_declarations` y `generationConfig.thinkingConfig` (`thinkingBudget` + `includeThoughts: true` cuando el esfuerzo está activo, con reintento automático si el modelo no soporta `thinkingConfig`), capturando partes `thought: true` como flujo de razonamiento mientras preserva `thoughtSignature` e `id` en vivo hacia Flutter.
+  - **NVIDIA NIM** (`AiProviderKind::NvidiaNim`): Usa `https://integrate.api.nvidia.com/v1/chat/completions` con cabecera `Accept: text/event-stream` (o `application/json`), pensado para probar el IDE en APK Debug con límites altos usando tu `NVIDIA_API_KEY` (`nvapi-...`). Integra por defecto **`minimaxai/minimax-m3.1-flash`** (`max_tokens: 16384`, `seed: 0`, `temperature: 1.0`, `top_p: 0.95`, `stream: true`) y transmite en vivo `delta.reasoning_content` / `delta.reasoning` hacia la UI.
+  - **OpenAI Compatible** (`AiProviderKind::OpenAiCompatible`): Usa `{base_url}/chat/completions` con `"stream": true`, ensamblando `delta.content`, `delta.reasoning_content` / `delta.reasoning` y `delta.tool_calls` en tiempo real y enviando respuestas `role: "tool"`.
+- **Selector de Razonamiento y Pastilla Colapsable (en el chat de AI Studio)**:
+  - Permite cambiar al instante entre **`Desactivado` (`Off`)**, **`Bajo` (`Low`)**, **`Medio` (`Medium`)**, **`Alto` (`High`)** y **`Máximo` (`Max`)** antes de cada mensaje.
+  - Rust emite los fragmentos de pensamiento en tiempo real vía `AiStreamEventKind::ReasoningDelta` y los consolida en `AiCodingResponse.reasoning_text`.
+  - En cada turno de la AI que emita pensamiento, `AiStudioScreen` muestra una **pastilla colapsable** (`Pensando · N car.` durante el streaming / `Razonamiento · N car.` al finalizar) cerrada por defecto que se expande al tocarla en un visor con scroll sin saturar el chat.
+  - En **`minimaxai/minimax-m3.1-flash`**, el modelo exige razonamiento activo (`low`, `medium`, `high`, `xhigh`, `max`) y rechaza `"none"`, por lo que Rust mapea automáticamente `Desactivado` al mínimo seguro `"low"` (mostrando un aviso sutil en pantalla) e incluye respaldo automático ante HTTP 400 si otro modelo no acepta algún parámetro opcional.
 
 ---
 
-## 3. Catálogo de 8 Herramientas Reales
+## 3. Catálogo de 10 Herramientas Reales
 
 | Herramienta | Propósito | Módulo Rust |
 | :--- | :--- | :--- |
@@ -36,7 +42,9 @@ Todo el ciclo HTTP y de ejecución de herramientas corre de forma nativa en `mob
 | `create_file` | Crea un nuevo archivo de código (o sobrescribe su contenido) con ruta sanitizada. | `workspace.rs` |
 | `edit_file_lines` | Reemplaza exactamente `[start_line..=end_line]` validando límites y devolviendo el contexto editado. | `snapshots.rs` |
 | `delete_file` | Elimina un archivo o carpeta dentro del proyecto. | `workspace.rs` |
-| `run_terminal` | Ejecuta comandos shell en Alpine Linux + PRoot montando el proyecto en `/workspace`. | `linux_env.rs` |
+| `run_terminal` | Ejecuta comandos shell en Alpine Linux + PRoot montando `/workspace`; detecta prompts (`y/n`) devolviendo `waiting_for_input` y `session_id`. | `linux_env.rs` |
+| `send_terminal_input` | Envía `y`, `n`, texto, `CTRL+C` o `CTRL+D` a sesiones interactivas compartidas entre usuario y AI. | `linux_env.rs` |
+| `list_terminal_sessions` | Lista sesiones interactivas actualmente abiertas y sus últimas líneas de salida. | `linux_env.rs` |
 | `get_preview_console` | Recupera los registros `console.log`, `warn` y `error` recientes de Preview. | `ai_agent.rs` |
 | `start_dev_server` | Inicia un servidor en segundo plano (`node`, `python3`, `vite`, etc.) en `127.0.0.1:<puerto>` listo para Preview. | `linux_env.rs` |
 

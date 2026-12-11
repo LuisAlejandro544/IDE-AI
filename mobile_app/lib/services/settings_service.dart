@@ -11,6 +11,7 @@ class SettingsService {
   static const _kApiKey = 'amber_ai_api_key';
   static const _kModel = 'amber_ai_model';
   static const _kBaseUrl = 'amber_ai_base_url';
+  static const _kReasoningEffort = 'amber_ai_reasoning_effort';
   static const _kFontSize = 'amber_editor_font_size';
   static const _kTabSize = 'amber_editor_tab_size';
   static const _kWordWrap = 'amber_editor_word_wrap';
@@ -20,43 +21,92 @@ class SettingsService {
     aOptions: AndroidOptions(),
   );
 
+  AiProviderKind _parseProvider(String? raw) {
+    switch (raw) {
+      case 'openai':
+        return AiProviderKind.openAiCompatible;
+      case 'nvidia_nim':
+        return AiProviderKind.nvidiaNim;
+      default:
+        return AiProviderKind.geminiRest;
+    }
+  }
+
+  String _serializeProvider(AiProviderKind kind) {
+    switch (kind) {
+      case AiProviderKind.geminiRest:
+        return 'gemini';
+      case AiProviderKind.openAiCompatible:
+        return 'openai';
+      case AiProviderKind.nvidiaNim:
+        return 'nvidia_nim';
+    }
+  }
+
+  AiReasoningEffort _parseReasoningEffort(String? raw) {
+    switch (raw) {
+      case 'off':
+        return AiReasoningEffort.off;
+      case 'low':
+        return AiReasoningEffort.low;
+      case 'high':
+        return AiReasoningEffort.high;
+      case 'max':
+        return AiReasoningEffort.max;
+      default:
+        return AiReasoningEffort.medium;
+    }
+  }
+
+  String _serializeReasoningEffort(AiReasoningEffort effort) {
+    switch (effort) {
+      case AiReasoningEffort.off:
+        return 'off';
+      case AiReasoningEffort.low:
+        return 'low';
+      case AiReasoningEffort.medium:
+        return 'medium';
+      case AiReasoningEffort.high:
+        return 'high';
+      case AiReasoningEffort.max:
+        return 'max';
+    }
+  }
+
   Future<UserAiSettings> loadAiSettings() async {
     final providerRaw = await _storage.read(key: _kProvider);
     final apiKey = await _storage.read(key: _kApiKey) ?? '';
     final model = await _storage.read(key: _kModel);
     final baseUrl = await _storage.read(key: _kBaseUrl);
+    final reasoningRaw = await _storage.read(key: _kReasoningEffort);
 
-    final provider = providerRaw == 'openai'
-        ? AiProviderKind.openAiCompatible
-        : AiProviderKind.geminiRest;
+    final provider = _parseProvider(providerRaw);
 
-    final defaults = UserAiSettings.defaults();
     return UserAiSettings(
       provider: provider,
       apiKey: apiKey,
       model: (model != null && model.isNotEmpty)
           ? model
-          : (provider == AiProviderKind.geminiRest
-              ? defaults.model
-              : 'gpt-4o-mini'),
+          : UserAiSettings.defaultModelFor(provider),
       baseUrl: (baseUrl != null && baseUrl.isNotEmpty)
           ? baseUrl
-          : (provider == AiProviderKind.geminiRest
-              ? defaults.baseUrl
-              : 'https://api.openai.com/v1'),
+          : UserAiSettings.defaultBaseUrlFor(provider),
+      reasoningEffort: _parseReasoningEffort(reasoningRaw),
     );
   }
 
   Future<void> saveAiSettings(UserAiSettings settings) async {
     await _storage.write(
       key: _kProvider,
-      value: settings.provider == AiProviderKind.openAiCompatible
-          ? 'openai'
-          : 'gemini',
+      value: _serializeProvider(settings.provider),
     );
     await _storage.write(key: _kApiKey, value: settings.apiKey.trim());
     await _storage.write(key: _kModel, value: settings.model.trim());
     await _storage.write(key: _kBaseUrl, value: settings.baseUrl.trim());
+    await _storage.write(
+      key: _kReasoningEffort,
+      value: _serializeReasoningEffort(settings.reasoningEffort),
+    );
   }
 
   Future<EditorPreferences> loadEditorPreferences() async {

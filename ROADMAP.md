@@ -37,8 +37,11 @@ Este documento define la evolución planificada de **AmberCode** para consolidar
 
 ---
 
-## Fase 4 — Streaming, Inspector DOM y Publicación Release
+## Fase 4 — Streaming, Editor Avanzado, Inspector DOM y Publicación Release
 
-- [ ] **Streaming de respuestas AI en tiempo real**: Mostrar paso a paso cada llamada a herramienta y texto conforme responde el modelo.
+- [x] **Streaming de respuestas AI en tiempo real (SSE)**: Mostrar token a token el texto de la AI y el estado en vivo de cada herramienta conforme se ejecuta.
+- [x] **Editor profesional (`re_editor` + `re_highlight`)**: Plegado de código (*folding*), deshacer/rehacer y buscador con reemplazo (Regex/`Aa`) en paleta cálida.
+- [x] **Terminal interactiva bidireccional (Usuario y AI)**: Sesiones vivas con soporte para prompts `y/n`, entrada estándar y `CTRL+C`/`CTRL+D`.
+- [x] **Soporte NVIDIA NIM y razonamiento visible en chat**: Selector de proveedor Debug para `NVIDIA NIM` (`minimaxai/minimax-m3.1-flash`), control de razonamiento (`Desactivado`, `Bajo`, `Medio`, `Alto`, `Máximo`) y **pastilla colapsable de razonamiento** en tiempo real en AI Studio.
 - [ ] **Inspector DOM y Red en Preview**: Pestaña adicional en Vista Previa para inspeccionar peticiones `fetch` y almacenamiento `localStorage`.
 - [ ] **Empaquetado Release firmado**: Pipeline adicional de GitHub Actions con firma digital para distribución directa de APKs (por ejemplo en Uptodown y repositorios open source).

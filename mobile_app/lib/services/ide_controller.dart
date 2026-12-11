@@ -1,7 +1,8 @@
 // Controlador central `IdeController`: Coordina el estado global de AmberCode IDE.
 // Conecta la interfaz Flutter con las funciones nativas de Rust (`ide_api.dart`),
 // gestiona proyectos, pestañas de código, diagnósticos, servidor HTTP local de vista previa,
-// entorno Linux embebido (PRoot + Alpine), snapshots ("Cápsula del Tiempo"), exportación ZIP y agente AI.
+// entorno Linux embebido con terminal interactiva bidireccional (usuario + AI),
+// snapshots ("Cápsula del Tiempo"), exportación ZIP y agente AI en streaming en tiempo real.
 
 import 'dart:async';
 import 'dart:io';
@@ -59,6 +60,8 @@ class IdeController extends ChangeNotifier {
   );
   final List<TerminalOutputEntry> terminalHistory = [];
   final List<String> recentCommands = [];
+  LiveTerminalSession? activeTerminalSession;
+  List<TerminalSessionStatus> activeBackgroundTerminalSessions = [];
   List<SnapshotSummary> projectSnapshots = [];
 
   UserAiSettings aiSettings = UserAiSettings.defaults();
@@ -68,7 +71,11 @@ class IdeController extends ChangeNotifier {
   bool isInsideProject = false;
   HubTab currentHubTab = HubTab.projects;
   ProjectWorkspaceTab currentWorkspaceTab = ProjectWorkspaceTab.editor;
+
   Timer? _autoSaveTimer;
+  Timer? _terminalPollTimer;
+  StreamSubscription<TerminalStreamEvent>? _terminalSub;
+  StreamSubscription<AiStreamEvent>? _aiSub;
 
   List<AiChatTurn> get chatHistory {
     final proj = activeProject;
@@ -82,6 +89,15 @@ class IdeController extends ChangeNotifier {
           : null;
 
   String get effectivePreviewUrl => customPreviewUrl ?? previewUrl ?? '';
+
+  @override
+  void dispose() {
+    _autoSaveTimer?.cancel();
+    _terminalPollTimer?.cancel();
+    _terminalSub?.cancel();
+    _aiSub?.cancel();
+    super.dispose();
+  }
 
   Future<void> initialize() async {
     try {
@@ -129,7 +145,18 @@ class IdeController extends ChangeNotifier {
   Future<void> refreshLinuxStatus() async {
     try {
       linuxStatus = await getLinuxStatusCmd();
+      await refreshActiveTerminalSessions(notify: false);
       notifyListeners();
+    } catch (_) {}
+  }
+
+  Future<void> refreshActiveTerminalSessions({bool notify = true}) async {
+    try {
+      final sessions = await listActiveTerminalSessionsCmd();
+      activeBackgroundTerminalSessions = sessions;
+      if (notify) {
+        notifyListeners();
+      }
     } catch (_) {}
   }
 
@@ -195,8 +222,12 @@ class IdeController extends ChangeNotifier {
 
   void setWorkspaceTab(ProjectWorkspaceTab tab) {
     currentWorkspaceTab = tab;
-    if (tab == ProjectWorkspaceTab.terminal && !linuxStatus.isRootfsReady) {
-      ensureLinuxInitialized();
+    if (tab == ProjectWorkspaceTab.terminal) {
+      if (!linuxStatus.isRootfsReady) {
+        ensureLinuxInitialized();
+      } else {
+        refreshActiveTerminalSessions();
+      }
     }
     notifyListeners();
   }
@@ -325,6 +356,7 @@ class IdeController extends ChangeNotifier {
       consoleLogs.clear();
       customPreviewUrl = null;
       terminalHistory.clear();
+      activeTerminalSession = null;
 
       await refreshProjectFiles();
       await refreshSnapshots();
@@ -607,13 +639,21 @@ class IdeController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setAiReasoningEffort(AiReasoningEffort effort) async {
+    if (aiSettings.reasoningEffort == effort) return;
+    aiSettings = aiSettings.copyWith(reasoningEffort: effort);
+    notifyListeners();
+    await _settingsService.saveAiSettings(aiSettings);
+  }
+
   Future<void> saveEditorPreferences(EditorPreferences updated) async {
     editorPrefs = updated;
     await _settingsService.saveEditorPreferences(updated);
     notifyListeners();
   }
 
-  Future<void> runTerminalCommand(String command, {int timeoutSecs = 90}) async {
+  /// Ejecuta un comando en Alpine Linux con streaming de salida en tiempo real e interacción stdin (`y/n`).
+  Future<void> runTerminalCommand(String command) async {
     final proj = activeProject;
     final trimmed = command.trim();
     if (proj == null || trimmed.isEmpty || isTerminalRunning) return;
@@ -643,28 +683,117 @@ class IdeController extends ChangeNotifier {
       recentCommands.removeLast();
     }
 
+    await _terminalSub?.cancel();
     isTerminalRunning = true;
+    activeTerminalSession = LiveTerminalSession(
+      sessionId: '',
+      command: trimmed,
+      startedAt: DateTime.now(),
+    );
     notifyListeners();
 
+    final completer = Completer<void>();
+
     try {
-      final res = await runLinuxCommandCmd(
+      final stream = startTerminalSessionCmd(
         projectDir: proj.path,
         command: trimmed,
-        timeoutSecs: timeoutSecs,
       );
-      terminalHistory.add(
-        TerminalOutputEntry(
-          command: trimmed,
-          stdout: res.stdout,
-          stderr: res.stderr,
-          exitCode: res.exitCode,
-          timedOut: res.timedOut,
-          durationMs: res.durationMs,
-          timestamp: DateTime.now(),
-        ),
+
+      _terminalSub = stream.listen(
+        (ev) async {
+          final current = activeTerminalSession;
+          if (current == null) return;
+
+          var nextOutput = current.output;
+          if (ev.chunk.isNotEmpty) {
+            nextOutput = nextOutput + ev.chunk;
+            if (nextOutput.length > 64000) {
+              nextOutput = nextOutput.substring(nextOutput.length - 64000);
+            }
+          }
+
+          activeTerminalSession = current.copyWith(
+            sessionId: ev.sessionId.isNotEmpty ? ev.sessionId : current.sessionId,
+            output: nextOutput,
+            waitingForInput: ev.waitingForInput,
+            isRunning: !ev.isFinished,
+            exitCode: ev.exitCode,
+            durationMs: ev.durationMs,
+          );
+
+          if (ev.isFinished) {
+            terminalHistory.add(
+              TerminalOutputEntry(
+                command: current.command,
+                stdout: nextOutput,
+                stderr: '',
+                exitCode: ev.exitCode ?? 0,
+                timedOut: false,
+                durationMs: ev.durationMs,
+                timestamp: DateTime.now(),
+              ),
+            );
+            activeTerminalSession = null;
+            isTerminalRunning = false;
+            notifyListeners();
+            await refreshProjectFiles();
+            await reloadOpenTabsFromDisk();
+            await refreshLinuxStatus();
+            if (!completer.isCompleted) {
+              completer.complete();
+            }
+          } else {
+            notifyListeners();
+          }
+        },
+        onError: (Object err) {
+          final current = activeTerminalSession;
+          terminalHistory.add(
+            TerminalOutputEntry(
+              command: current?.command ?? trimmed,
+              stdout: current?.output ?? '',
+              stderr: err.toString(),
+              exitCode: 1,
+              timedOut: false,
+              durationMs: current?.durationMs ?? 0,
+              timestamp: DateTime.now(),
+            ),
+          );
+          activeTerminalSession = null;
+          isTerminalRunning = false;
+          notifyListeners();
+          if (!completer.isCompleted) {
+            completer.complete();
+          }
+        },
+        onDone: () {
+          if (isTerminalRunning) {
+            final current = activeTerminalSession;
+            if (current != null) {
+              terminalHistory.add(
+                TerminalOutputEntry(
+                  command: current.command,
+                  stdout: current.output,
+                  stderr: '',
+                  exitCode: current.exitCode ?? 0,
+                  timedOut: false,
+                  durationMs: current.durationMs,
+                  timestamp: DateTime.now(),
+                ),
+              );
+            }
+            activeTerminalSession = null;
+            isTerminalRunning = false;
+            notifyListeners();
+          }
+          if (!completer.isCompleted) {
+            completer.complete();
+          }
+        },
       );
-      await refreshProjectFiles();
-      await reloadOpenTabsFromDisk();
+
+      await completer.future;
     } catch (e) {
       terminalHistory.add(
         TerminalOutputEntry(
@@ -677,11 +806,49 @@ class IdeController extends ChangeNotifier {
           timestamp: DateTime.now(),
         ),
       );
-    } finally {
+      activeTerminalSession = null;
       isTerminalRunning = false;
-      await refreshLinuxStatus();
       notifyListeners();
     }
+  }
+
+  /// Envía texto, `y`, `n`, `CTRL+C` o `CTRL+D` a la sesión activa (usuario o AI).
+  Future<void> sendTerminalInput(
+    String input, {
+    String? targetSessionId,
+    bool appendNewline = true,
+  }) async {
+    final sid = (targetSessionId ?? activeTerminalSession?.sessionId ?? '').trim();
+    if (sid.isEmpty) return;
+    try {
+      final status = await sendTerminalInputCmd(
+        sessionId: sid,
+        input: input,
+        appendNewline: appendNewline,
+      );
+      if (activeTerminalSession?.sessionId == sid) {
+        activeTerminalSession = activeTerminalSession?.copyWith(
+          waitingForInput: status.waitingForInput,
+          isRunning: status.isRunning,
+          exitCode: status.exitCode,
+          durationMs: status.durationMs,
+        );
+      }
+      await refreshActiveTerminalSessions();
+    } catch (e) {
+      errorMessage = 'No se pudo enviar entrada a la terminal: $e';
+      notifyListeners();
+    }
+  }
+
+  /// Detiene por la fuerza una sesión interactiva activa.
+  Future<void> stopActiveTerminalSession({String? targetSessionId}) async {
+    final sid = (targetSessionId ?? activeTerminalSession?.sessionId ?? '').trim();
+    if (sid.isEmpty) return;
+    try {
+      await stopTerminalSessionCmd(sessionId: sid);
+      await refreshActiveTerminalSessions();
+    } catch (_) {}
   }
 
   void clearTerminalHistory() {
@@ -791,38 +958,201 @@ class IdeController extends ChangeNotifier {
         .join('\n');
   }
 
-  Future<void> _handleAiCodingResponse(
-    AiCodingResponse response,
+  Future<void> _consumeAiStream(
+    Stream<AiStreamEvent> stream,
     List<AiChatTurn> historyList,
+    int turnIdx,
   ) async {
-    if (response.touchedFiles.isNotEmpty) {
-      await refreshProjectFiles();
-      await reloadOpenTabsFromDisk();
-      await startOrRefreshPreview();
-      await refreshSnapshots();
-    }
-    await refreshLinuxStatus();
-
-    if (response.pendingSecurityApproval != null) {
-      pendingSecurityApproval = response.pendingSecurityApproval;
-      return;
-    }
-
-    pendingSecurityApproval = null;
-    historyList.add(
-      AiChatTurn(
-        isUser: false,
-        text: response.explanation,
-        proposedFiles: response.proposedFiles,
-        toolLogs: response.toolLogs,
-        touchedFiles: response.touchedFiles,
-        securityWarnings: response.securityWarnings,
-        snapshotId: response.snapshotId,
-        suggestedPreviewUrl: response.suggestedPreviewUrl,
-        applied: response.touchedFiles.isNotEmpty,
-        timestamp: DateTime.now(),
-      ),
+    await _aiSub?.cancel();
+    _terminalPollTimer?.cancel();
+    _terminalPollTimer = Timer.periodic(
+      const Duration(milliseconds: 900),
+      (_) => refreshActiveTerminalSessions(),
     );
+
+    final completer = Completer<void>();
+
+    _aiSub = stream.listen(
+      (ev) async {
+        if (turnIdx < 0 || turnIdx >= historyList.length) return;
+        final current = historyList[turnIdx];
+
+        switch (ev.kind) {
+          case AiStreamEventKind.status:
+            historyList[turnIdx] = current.copyWith(statusText: ev.text);
+            notifyListeners();
+            break;
+
+          case AiStreamEventKind.reasoningDelta:
+            historyList[turnIdx] = current.copyWith(
+              reasoningText: current.reasoningText + ev.text,
+            );
+            notifyListeners();
+            break;
+
+          case AiStreamEventKind.textDelta:
+            historyList[turnIdx] = current.copyWith(
+              text: current.text + ev.text,
+              clearStatusText: true,
+            );
+            notifyListeners();
+            break;
+
+          case AiStreamEventKind.toolStarted:
+            historyList[turnIdx] = current.copyWith(
+              activeToolName: ev.toolName,
+              activeToolArgs: ev.toolArgsSummary,
+              statusText: ev.text,
+            );
+            notifyListeners();
+            if (ev.toolName == 'run_terminal') {
+              refreshActiveTerminalSessions();
+            }
+            break;
+
+          case AiStreamEventKind.toolFinished:
+            final nextLogs = List<AiToolCallLog>.from(current.toolLogs);
+            if (ev.toolLog != null) {
+              nextLogs.add(ev.toolLog!);
+            }
+            historyList[turnIdx] = current.copyWith(
+              toolLogs: nextLogs,
+              touchedFiles: ev.touchedFiles.isNotEmpty
+                  ? ev.touchedFiles
+                  : current.touchedFiles,
+              clearActiveTool: true,
+            );
+            notifyListeners();
+            refreshActiveTerminalSessions();
+            break;
+
+          case AiStreamEventKind.filesTouched:
+            historyList[turnIdx] = current.copyWith(
+              touchedFiles: ev.touchedFiles,
+            );
+            notifyListeners();
+            await refreshProjectFiles();
+            await reloadOpenTabsFromDisk();
+            break;
+
+          case AiStreamEventKind.completed:
+            final resp = ev.finalResponse;
+            if (resp != null) {
+              if (resp.touchedFiles.isNotEmpty) {
+                await refreshProjectFiles();
+                await reloadOpenTabsFromDisk();
+                await startOrRefreshPreview();
+                await refreshSnapshots();
+              }
+              await refreshLinuxStatus();
+
+              final finalReasoning = resp.reasoningText.trim().isNotEmpty
+                  ? resp.reasoningText.trim()
+                  : current.reasoningText.trim();
+
+              if (resp.pendingSecurityApproval != null) {
+                if (current.text.trim().isEmpty &&
+                    finalReasoning.isEmpty &&
+                    current.toolLogs.isEmpty) {
+                  historyList.removeAt(turnIdx);
+                } else {
+                  historyList[turnIdx] = current.copyWith(
+                    reasoningText: finalReasoning,
+                    isStreaming: false,
+                    clearActiveTool: true,
+                    clearStatusText: true,
+                  );
+                }
+                pendingSecurityApproval = resp.pendingSecurityApproval;
+              } else {
+                pendingSecurityApproval = null;
+                historyList[turnIdx] = AiChatTurn(
+                  isUser: false,
+                  text: resp.explanation,
+                  reasoningText: finalReasoning,
+                  proposedFiles: resp.proposedFiles,
+                  toolLogs: resp.toolLogs,
+                  touchedFiles: resp.touchedFiles,
+                  securityWarnings: resp.securityWarnings,
+                  snapshotId: resp.snapshotId,
+                  suggestedPreviewUrl: resp.suggestedPreviewUrl,
+                  applied: resp.touchedFiles.isNotEmpty,
+                  isStreaming: false,
+                  timestamp: current.timestamp,
+                );
+              }
+            } else {
+              historyList[turnIdx] = current.copyWith(
+                isStreaming: false,
+                clearActiveTool: true,
+                clearStatusText: true,
+              );
+            }
+            notifyListeners();
+            if (!completer.isCompleted) {
+              completer.complete();
+            }
+            break;
+
+          case AiStreamEventKind.error:
+            pendingSecurityApproval = null;
+            historyList[turnIdx] = current.copyWith(
+              text: current.text.trim().isEmpty
+                  ? ev.text
+                  : '${current.text}\n\n[Error]: ${ev.text}',
+              isError: true,
+              isStreaming: false,
+              clearActiveTool: true,
+              clearStatusText: true,
+            );
+            notifyListeners();
+            if (!completer.isCompleted) {
+              completer.complete();
+            }
+            break;
+        }
+      },
+      onError: (Object err) {
+        pendingSecurityApproval = null;
+        if (turnIdx >= 0 && turnIdx < historyList.length) {
+          historyList[turnIdx] = historyList[turnIdx].copyWith(
+            text: err.toString(),
+            isError: true,
+            isStreaming: false,
+            clearActiveTool: true,
+            clearStatusText: true,
+          );
+        }
+        notifyListeners();
+        if (!completer.isCompleted) {
+          completer.complete();
+        }
+      },
+      onDone: () {
+        if (turnIdx >= 0 && turnIdx < historyList.length) {
+          final cur = historyList[turnIdx];
+          if (cur.isStreaming) {
+            historyList[turnIdx] = cur.copyWith(
+              isStreaming: false,
+              clearActiveTool: true,
+              clearStatusText: true,
+            );
+            notifyListeners();
+          }
+        }
+        if (!completer.isCompleted) {
+          completer.complete();
+        }
+      },
+    );
+
+    try {
+      await completer.future;
+    } finally {
+      _terminalPollTimer?.cancel();
+      _terminalPollTimer = null;
+      await refreshActiveTerminalSessions();
+    }
   }
 
   Future<void> sendAiPrompt(
@@ -830,7 +1160,11 @@ class IdeController extends ChangeNotifier {
     bool includeConsoleLogs = true,
   }) async {
     final proj = activeProject;
-    if (proj == null || pendingSecurityApproval != null) return;
+    if (proj == null ||
+        isAiGenerating ||
+        pendingSecurityApproval != null) {
+      return;
+    }
     await saveAllTabs();
 
     if (!linuxStatus.isRootfsReady && linuxStatus.hasProotBinary) {
@@ -843,7 +1177,7 @@ class IdeController extends ChangeNotifier {
     );
 
     final priorHistory = historyList
-        .where((turn) => !turn.isError)
+        .where((turn) => !turn.isError && !turn.isStreaming)
         .map(
           (turn) => AiChatHistoryMessage(
             isUser: turn.isUser,
@@ -860,16 +1194,27 @@ class IdeController extends ChangeNotifier {
         timestamp: DateTime.now(),
       ),
     );
+    historyList.add(
+      AiChatTurn(
+        isUser: false,
+        text: '',
+        isStreaming: true,
+        statusText: 'Conectando con el modelo AI...',
+        timestamp: DateTime.now(),
+      ),
+    );
+    final assistantTurnIdx = historyList.length - 1;
     isAiGenerating = true;
     notifyListeners();
 
     try {
-      final response = await runAiCodingRequestCmd(
+      final stream = streamAiCodingRequestCmd(
         request: AiCodingRequest(
           provider: aiSettings.provider,
           apiKey: aiSettings.apiKey,
           model: aiSettings.model,
           baseUrl: aiSettings.baseUrl,
+          reasoningEffort: aiSettings.reasoningEffort,
           userPrompt: prompt,
           projectDir: proj.path,
           activeFilePath: activeTab?.relativePath ?? '',
@@ -878,18 +1223,18 @@ class IdeController extends ChangeNotifier {
               includeConsoleLogs ? _buildConsoleContextString() : '',
         ),
       );
-
-      await _handleAiCodingResponse(response, historyList);
+      await _consumeAiStream(stream, historyList, assistantTurnIdx);
     } catch (e) {
       pendingSecurityApproval = null;
-      historyList.add(
-        AiChatTurn(
-          isUser: false,
+      if (assistantTurnIdx >= 0 && assistantTurnIdx < historyList.length) {
+        historyList[assistantTurnIdx] = historyList[assistantTurnIdx].copyWith(
           text: e.toString(),
           isError: true,
-          timestamp: DateTime.now(),
-        ),
-      );
+          isStreaming: false,
+          clearActiveTool: true,
+          clearStatusText: true,
+        );
+      }
     } finally {
       isAiGenerating = false;
       notifyListeners();
@@ -907,25 +1252,38 @@ class IdeController extends ChangeNotifier {
     );
 
     pendingSecurityApproval = null;
+    historyList.add(
+      AiChatTurn(
+        isUser: false,
+        text: '',
+        isStreaming: true,
+        statusText: approved
+            ? 'Ejecutando acción autorizada...'
+            : 'Bloqueando acción y reanudando AI...',
+        timestamp: DateTime.now(),
+      ),
+    );
+    final turnIdx = historyList.length - 1;
     isAiGenerating = true;
     notifyListeners();
 
     try {
-      final response = await resolveAiSecurityApprovalCmd(
+      final stream = resolveAiSecurityApprovalStreamCmd(
         approvalId: pending.approvalId,
         approved: approved,
       );
-      await _handleAiCodingResponse(response, historyList);
+      await _consumeAiStream(stream, historyList, turnIdx);
     } catch (e) {
       pendingSecurityApproval = null;
-      historyList.add(
-        AiChatTurn(
-          isUser: false,
+      if (turnIdx >= 0 && turnIdx < historyList.length) {
+        historyList[turnIdx] = historyList[turnIdx].copyWith(
           text: e.toString(),
           isError: true,
-          timestamp: DateTime.now(),
-        ),
-      );
+          isStreaming: false,
+          clearActiveTool: true,
+          clearStatusText: true,
+        );
+      }
     } finally {
       isAiGenerating = false;
       notifyListeners();

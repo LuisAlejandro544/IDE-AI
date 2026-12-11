@@ -1,6 +1,7 @@
-// Pantalla 3 `AiStudioScreen`: Asistente de programación autónomo con herramientas reales
-// (ver estructura, leer/crear/editar líneas exactas/eliminar archivos, terminal Alpine Linux,
-// consola Preview y servidores dev) + Cápsula del Tiempo para revertir cambios con un toque.
+// Pantalla 3 `AiStudioScreen`: Asistente de programación autónomo en streaming en tiempo real.
+// Muestra texto token por token (SSE), ejecución en vivo de sus 10 herramientas reales
+// (estructura, leer/crear/editar líneas/eliminar archivos, terminal Alpine interactiva,
+// consola Preview y servidores dev), controles compartidos y/n + Cápsula del Tiempo.
 
 import 'package:material_ui/material_ui.dart';
 import '../models/ide_models.dart';
@@ -21,9 +22,11 @@ class AiStudioScreen extends StatefulWidget {
 
 class _AiStudioScreenState extends State<AiStudioScreen> {
   final TextEditingController _promptController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
   bool _includeConsole = true;
   String? _handledApprovalId;
   bool _isSecurityModalOpen = false;
+  int _lastScrollSignature = 0;
 
   static const List<String> _quickPrompts = [
     'Inspecciona la estructura del proyecto y dime qué mejoras necesita',
@@ -43,7 +46,28 @@ class _AiStudioScreenState extends State<AiStudioScreen> {
   void dispose() {
     widget.controller.removeListener(_onControllerChanged);
     _promptController.dispose();
+    _scrollController.dispose();
     super.dispose();
+  }
+
+  void _scrollToBottomIfNeeded() {
+    if (!mounted || !_scrollController.hasClients) return;
+    final history = widget.controller.chatHistory;
+    if (history.isEmpty) return;
+    final last = history.last;
+    final sig = history.length * 100000 +
+        last.text.length +
+        last.reasoningText.length +
+        last.toolLogs.length * 50 +
+        (last.activeToolName?.length ?? 0);
+    if (sig != _lastScrollSignature && widget.controller.isAiGenerating) {
+      _lastScrollSignature = sig;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _scrollController.hasClients) {
+          _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+        }
+      });
+    }
   }
 
   void _onControllerChanged() {
@@ -51,6 +75,8 @@ class _AiStudioScreenState extends State<AiStudioScreen> {
     if (draft != null && draft.isNotEmpty) {
       _promptController.text = draft;
     }
+
+    _scrollToBottomIfNeeded();
 
     final pending = widget.controller.pendingSecurityApproval;
     if (pending != null &&
@@ -224,6 +250,9 @@ class _AiStudioScreenState extends State<AiStudioScreen> {
   Widget build(BuildContext context) {
     final c = widget.controller;
     final hasKey = c.aiSettings.hasApiKey;
+    final waitingSessions = c.activeBackgroundTerminalSessions
+        .where((s) => s.isRunning && s.waitingForInput)
+        .toList();
 
     return Scaffold(
       appBar: AppBar(
@@ -263,30 +292,46 @@ class _AiStudioScreenState extends State<AiStudioScreen> {
           if (hasKey)
             Padding(
               padding: const EdgeInsets.only(right: 12),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                decoration: BoxDecoration(
-                  color: ApothecaryColors.bgElevated,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: ApothecaryColors.borderHairline),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(
-                      Icons.verified_user_rounded,
-                      size: 15,
-                      color: ApothecaryColors.emerald,
+              child: InkWell(
+                onTap: () => c.openSettingsFromProject(),
+                borderRadius: BorderRadius.circular(10),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 145),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
                     ),
-                    const SizedBox(width: 6),
-                    Text(
-                      c.aiSettings.model,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: ApothecaryColors.textSecondary,
+                    decoration: BoxDecoration(
+                      color: ApothecaryColors.bgElevated,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: ApothecaryColors.borderHairline,
                       ),
                     ),
-                  ],
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.verified_user_rounded,
+                          size: 15,
+                          color: ApothecaryColors.emerald,
+                        ),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            c.aiSettings.model,
+                            overflow: TextOverflow.ellipsis,
+                            maxLines: 1,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: ApothecaryColors.textSecondary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
             )
@@ -361,7 +406,7 @@ class _AiStudioScreenState extends State<AiStudioScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             const Text(
-                              'Agente Autónomo con Entorno Linux',
+                              'Agente Autónomo en Tiempo Real',
                               style: TextStyle(
                                 fontSize: 18,
                                 fontWeight: FontWeight.w700,
@@ -371,7 +416,7 @@ class _AiStudioScreenState extends State<AiStudioScreen> {
                             const SizedBox(height: 8),
                             Text(
                               'Proyecto: ${c.activeProject?.name ?? "Ninguno"}. '
-                              'La AI tiene herramientas reales para explorar tu proyecto, leer archivos, crear/editar líneas exactas, borrar archivos y ejecutar comandos en Alpine Linux (/workspace).',
+                              'Transmite texto y herramientas en vivo mientras explora archivos, edita líneas exactas e interactúa con prompts (y/n) en Alpine Linux.',
                               style: const TextStyle(
                                 color: ApothecaryColors.textSecondary,
                                 height: 1.45,
@@ -422,11 +467,13 @@ class _AiStudioScreenState extends State<AiStudioScreen> {
                     ],
                   )
                 : ListView.builder(
+                    controller: _scrollController,
                     padding: const EdgeInsets.all(16),
                     itemCount: c.chatHistory.length,
                     itemBuilder: (context, idx) {
                       final turn = c.chatHistory[idx];
                       return _ChatTurnBubble(
+                        key: ValueKey(turn.timestamp.microsecondsSinceEpoch),
                         turn: turn,
                         onPreviewFile: _showCodePreviewModal,
                         onInspectTool: _showToolLogModal,
@@ -449,6 +496,86 @@ class _AiStudioScreenState extends State<AiStudioScreen> {
                     },
                   ),
           ),
+          if (waitingSessions.isNotEmpty)
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: ApothecaryColors.bgElevated,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: ApothecaryColors.amber),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.terminal_rounded,
+                        size: 16,
+                        color: ApothecaryColors.amber,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Terminal esperando respuesta: ${waitingSessions.first.command}',
+                          style: ApothecaryTheme.monoStyle(
+                            fontSize: 11.5,
+                            color: ApothecaryColors.amber,
+                          ).copyWith(fontWeight: FontWeight.w700),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          minimumSize: const Size(0, 34),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          backgroundColor: ApothecaryColors.emerald,
+                        ),
+                        onPressed: () => c.sendTerminalInput(
+                          'y',
+                          targetSessionId: waitingSessions.first.sessionId,
+                        ),
+                        child: const Text('Sí (y)'),
+                      ),
+                      OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(0, 34),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          foregroundColor: ApothecaryColors.coral,
+                          side: const BorderSide(color: ApothecaryColors.coral),
+                        ),
+                        onPressed: () => c.sendTerminalInput(
+                          'n',
+                          targetSessionId: waitingSessions.first.sessionId,
+                        ),
+                        child: const Text('No (n)'),
+                      ),
+                      OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size(0, 34),
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          foregroundColor: ApothecaryColors.honey,
+                          side: const BorderSide(color: ApothecaryColors.honey),
+                        ),
+                        onPressed: () => c.setWorkspaceTab(
+                          ProjectWorkspaceTab.terminal,
+                        ),
+                        child: const Text('Ir a Terminal'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
           if (c.isAiGenerating)
             const LinearProgressIndicator(
               color: ApothecaryColors.amber,
@@ -484,6 +611,110 @@ class _AiStudioScreenState extends State<AiStudioScreen> {
                 ],
               ),
             ),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+            decoration: const BoxDecoration(
+              color: ApothecaryColors.bgPanel,
+              border: Border(
+                top: BorderSide(color: ApothecaryColors.borderHairline),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.psychology_rounded,
+                      size: 15,
+                      color: ApothecaryColors.amber,
+                    ),
+                    const SizedBox(width: 6),
+                    const Text(
+                      'Razonamiento',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: ApothecaryColors.textSecondary,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        (c.aiSettings.isMinimaxM3Model &&
+                                c.aiSettings.reasoningEffort ==
+                                    AiReasoningEffort.off)
+                            ? 'M3.1 Flash usa mínimo (low) al desactivar'
+                            : UserAiSettings.reasoningLabel(
+                                c.aiSettings.reasoningEffort,
+                              ),
+                        textAlign: TextAlign.right,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: (c.aiSettings.isMinimaxM3Model &&
+                                  c.aiSettings.reasoningEffort ==
+                                      AiReasoningEffort.off)
+                              ? ApothecaryColors.honey
+                              : ApothecaryColors.amber,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: AiReasoningEffort.values.map((level) {
+                      final selected = c.aiSettings.reasoningEffort == level;
+                      return Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: InkWell(
+                          onTap: c.isAiGenerating
+                              ? null
+                              : () => c.setAiReasoningEffort(level),
+                          borderRadius: BorderRadius.circular(10),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            decoration: BoxDecoration(
+                              color: selected
+                                  ? ApothecaryColors.bgElevated
+                                  : ApothecaryColors.bgCanvas,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: selected
+                                    ? ApothecaryColors.amber
+                                    : ApothecaryColors.borderHairline,
+                                width: selected ? 1.4 : 1,
+                              ),
+                            ),
+                            child: Text(
+                              UserAiSettings.reasoningLabel(level),
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: selected
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                                color: selected
+                                    ? ApothecaryColors.amber
+                                    : ApothecaryColors.textSecondary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+              ],
+            ),
+          ),
           Container(
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
             decoration: const BoxDecoration(
@@ -539,6 +770,7 @@ class _ChatTurnBubble extends StatelessWidget {
   final VoidCallback onOpenPreview;
 
   const _ChatTurnBubble({
+    super.key,
     required this.turn,
     required this.onPreviewFile,
     required this.onInspectTool,
@@ -552,9 +784,11 @@ class _ChatTurnBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final borderColor = turn.isError
         ? ApothecaryColors.coral
-        : (turn.isUser
+        : (turn.isStreaming
             ? ApothecaryColors.amber
-            : ApothecaryColors.borderHairline);
+            : (turn.isUser
+                ? ApothecaryColors.amber
+                : ApothecaryColors.borderHairline));
 
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
@@ -569,18 +803,108 @@ class _ChatTurnBubble extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            turn.isUser ? 'Tú' : (turn.isError ? 'Error de AI' : 'AmberCode AI'),
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              color: turn.isError
-                  ? ApothecaryColors.coral
-                  : (turn.isUser
-                      ? ApothecaryColors.amber
-                      : ApothecaryColors.emerald),
-            ),
+          Row(
+            children: [
+              Text(
+                turn.isUser
+                    ? 'Tú'
+                    : (turn.isError
+                        ? 'Error de AI'
+                        : (turn.isStreaming
+                            ? 'AmberCode AI · En vivo'
+                            : 'AmberCode AI')),
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: turn.isError
+                      ? ApothecaryColors.coral
+                      : (turn.isUser
+                          ? ApothecaryColors.amber
+                          : ApothecaryColors.emerald),
+                ),
+              ),
+              if (turn.isStreaming) ...[
+                const SizedBox(width: 8),
+                const SizedBox(
+                  width: 11,
+                  height: 11,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 1.8,
+                    color: ApothecaryColors.amber,
+                  ),
+                ),
+              ],
+            ],
           ),
+          if (turn.activeToolName != null) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: ApothecaryColors.bgElevated,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: ApothecaryColors.amber),
+              ),
+              child: Row(
+                children: [
+                  const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: ApothecaryColors.amber,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Ejecutando ${turn.activeToolName}...',
+                          style: ApothecaryTheme.monoStyle(
+                            fontSize: 12,
+                            color: ApothecaryColors.amber,
+                          ).copyWith(fontWeight: FontWeight.w700),
+                        ),
+                        if (turn.activeToolArgs != null &&
+                            turn.activeToolArgs!.isNotEmpty)
+                          Text(
+                            turn.activeToolArgs!,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: ApothecaryTheme.monoStyle(
+                              fontSize: 11,
+                              color: ApothecaryColors.textSecondary,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ] else if (turn.isStreaming &&
+              turn.statusText != null &&
+              turn.statusText!.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              turn.statusText!,
+              style: const TextStyle(
+                fontSize: 12,
+                fontStyle: FontStyle.italic,
+                color: ApothecaryColors.honey,
+              ),
+            ),
+          ],
+          if (!turn.isUser && turn.hasReasoning) ...[
+            const SizedBox(height: 10),
+            _CollapsibleReasoningPill(
+              reasoningText: turn.reasoningText,
+              isStreamingThinking: turn.isStreaming && turn.text.isEmpty,
+            ),
+          ],
           if (turn.toolLogs.isNotEmpty) ...[
             const SizedBox(height: 10),
             Text(
@@ -620,7 +944,7 @@ class _ChatTurnBubble extends StatelessWidget {
                         size: 15,
                       ),
                       label: Text(
-                        log.toolName,
+                        '${log.toolName} · ${log.durationMs}ms',
                         style: ApothecaryTheme.monoStyle(fontSize: 11.5),
                       ),
                     ),
@@ -628,11 +952,15 @@ class _ChatTurnBubble extends StatelessWidget {
                   .toList(),
             ),
           ],
-          const SizedBox(height: 8),
-          SelectableText(
-            turn.text,
-            style: const TextStyle(height: 1.45),
-          ),
+          if (turn.text.isNotEmpty || !turn.isStreaming) ...[
+            const SizedBox(height: 8),
+            SelectableText(
+              turn.text.isEmpty && turn.isStreaming
+                  ? 'Esperando respuesta del modelo...'
+                  : turn.text,
+              style: const TextStyle(height: 1.45),
+            ),
+          ],
           if (turn.securityWarnings.isNotEmpty) ...[
             const SizedBox(height: 10),
             OutlinedButton.icon(
@@ -659,52 +987,54 @@ class _ChatTurnBubble extends StatelessWidget {
                 color: ApothecaryColors.emerald,
               ),
             ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: ApothecaryColors.emerald,
-                    side: const BorderSide(color: ApothecaryColors.emerald),
-                  ),
-                  onPressed: onOpenPreview,
-                  icon: const Icon(Icons.play_arrow_rounded, size: 17),
-                  label: const Text('Ver Preview'),
-                ),
-                if (onOpenSuggestedServer != null)
-                  ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: ApothecaryColors.emerald,
-                    ),
-                    onPressed: onOpenSuggestedServer,
-                    icon: const Icon(Icons.dns_rounded, size: 17),
-                    label: const Text('Abrir Servidor Linux'),
-                  ),
-                if (onRestoreSnapshot != null)
+            if (!turn.isStreaming) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
                   OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: turn.snapshotRestored
-                          ? ApothecaryColors.textMuted
-                          : ApothecaryColors.coral,
-                      side: BorderSide(
-                        color: turn.snapshotRestored
-                            ? ApothecaryColors.borderHairline
+                      foregroundColor: ApothecaryColors.emerald,
+                      side: const BorderSide(color: ApothecaryColors.emerald),
+                    ),
+                    onPressed: onOpenPreview,
+                    icon: const Icon(Icons.play_arrow_rounded, size: 17),
+                    label: const Text('Ver Preview'),
+                  ),
+                  if (onOpenSuggestedServer != null)
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: ApothecaryColors.emerald,
+                      ),
+                      onPressed: onOpenSuggestedServer,
+                      icon: const Icon(Icons.dns_rounded, size: 17),
+                      label: const Text('Abrir Servidor Linux'),
+                    ),
+                  if (onRestoreSnapshot != null)
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: turn.snapshotRestored
+                            ? ApothecaryColors.textMuted
                             : ApothecaryColors.coral,
+                        side: BorderSide(
+                          color: turn.snapshotRestored
+                              ? ApothecaryColors.borderHairline
+                              : ApothecaryColors.coral,
+                        ),
+                      ),
+                      onPressed:
+                          turn.snapshotRestored ? null : onRestoreSnapshot,
+                      icon: const Icon(Icons.undo_rounded, size: 17),
+                      label: Text(
+                        turn.snapshotRestored
+                            ? 'Cambios Revertidos'
+                            : 'Revertir Snapshot',
                       ),
                     ),
-                    onPressed:
-                        turn.snapshotRestored ? null : onRestoreSnapshot,
-                    icon: const Icon(Icons.undo_rounded, size: 17),
-                    label: Text(
-                      turn.snapshotRestored
-                          ? 'Cambios Revertidos'
-                          : 'Revertir Snapshot',
-                    ),
-                  ),
-              ],
-            ),
+                ],
+              ),
+            ],
           ],
           if (turn.proposedFiles.isNotEmpty) ...[
             const SizedBox(height: 12),
@@ -775,6 +1105,136 @@ class _ChatTurnBubble extends StatelessWidget {
               ],
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Pastilla colapsable para inspeccionar el razonamiento interno emitido por el modelo AI.
+class _CollapsibleReasoningPill extends StatefulWidget {
+  final String reasoningText;
+  final bool isStreamingThinking;
+
+  const _CollapsibleReasoningPill({
+    required this.reasoningText,
+    required this.isStreamingThinking,
+  });
+
+  @override
+  State<_CollapsibleReasoningPill> createState() =>
+      _CollapsibleReasoningPillState();
+}
+
+class _CollapsibleReasoningPillState extends State<_CollapsibleReasoningPill> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final trimmed = widget.reasoningText.trim();
+    final accent = widget.isStreamingThinking
+        ? ApothecaryColors.amber
+        : ApothecaryColors.honey;
+    final label = widget.isStreamingThinking
+        ? 'Pensando · ${trimmed.length} car.'
+        : 'Razonamiento · ${trimmed.length} car.';
+
+    if (!_expanded) {
+      return InkWell(
+        onTap: () => setState(() => _expanded = true),
+        borderRadius: BorderRadius.circular(999),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+            color: ApothecaryColors.bgElevated,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(
+              color: widget.isStreamingThinking
+                  ? ApothecaryColors.amber
+                  : ApothecaryColors.borderHairline,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.psychology_rounded, size: 15, color: accent),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  label,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: accent,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              Icon(
+                Icons.keyboard_arrow_down_rounded,
+                size: 16,
+                color: accent,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: ApothecaryColors.bgCanvas,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: accent),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          InkWell(
+            onTap: () => setState(() => _expanded = false),
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(14)),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(
+                children: [
+                  Icon(Icons.psychology_rounded, size: 15, color: accent),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      label,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: accent,
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    Icons.keyboard_arrow_up_rounded,
+                    size: 18,
+                    color: accent,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const Divider(height: 1),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 240),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(12),
+              child: SelectableText(
+                trimmed,
+                style: ApothecaryTheme.monoStyle(
+                  fontSize: 11.5,
+                  color: ApothecaryColors.textSecondary,
+                ).copyWith(height: 1.45),
+              ),
+            ),
+          ),
         ],
       ),
     );

@@ -3,20 +3,25 @@
 //! móvil opere de forma asíncrona sobre el motor Rust sin bloquear la UI.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use crate::ai_agent::{
-    apply_proposed_changes, execute_ai_request, resolve_ai_security_approval,
+    apply_proposed_changes, execute_ai_request, execute_ai_request_stream,
+    resolve_ai_security_approval, resolve_ai_security_approval_stream,
 };
 use crate::analyzer::{diagnose_code, highlight_code};
 use crate::api::models::{
-    AiCodingRequest, AiCodingResponse, CodeDiagnostic, FileNode, LinuxBackgroundServer,
-    LinuxCommandResult, LinuxStatus, ProjectSummary, ProposedFileChange, SecurityScanReport,
-    SnapshotSummary, TokenSpan, WebTemplateKind,
+    AiCodingRequest, AiCodingResponse, AiStreamEvent, CodeDiagnostic, FileNode,
+    LinuxBackgroundServer, LinuxCommandResult, LinuxStatus, ProjectSummary, ProposedFileChange,
+    SecurityScanReport, SnapshotSummary, TerminalSessionStatus, TerminalStreamEvent, TokenSpan,
+    WebTemplateKind,
 };
+use crate::frb_generated::StreamSink;
 use crate::linux_env::{
     configure_linux_runtime, get_linux_status, install_alpine_rootfs_from_tarball,
-    list_linux_background_servers, read_linux_server_logs, run_linux_command,
-    start_linux_background_server, stop_linux_background_server,
+    list_active_terminal_sessions, list_linux_background_servers, read_linux_server_logs,
+    run_linux_command, send_terminal_session_input, start_interactive_terminal_session,
+    start_linux_background_server, stop_linux_background_server, stop_terminal_session,
 };
 use crate::preview_server::start_or_update_preview_server;
 use crate::security_shield::scan_project_security;
@@ -103,11 +108,33 @@ pub fn run_ai_coding_request_cmd(request: AiCodingRequest) -> Result<AiCodingRes
     execute_ai_request(request).map_err(|e| e.to_string())
 }
 
+pub fn stream_ai_coding_request_cmd(request: AiCodingRequest, sink: StreamSink<AiStreamEvent>) {
+    std::thread::spawn(move || {
+        let emitter = Arc::new(move |ev: AiStreamEvent| {
+            let _ = sink.add(ev);
+        });
+        let _ = execute_ai_request_stream(request, emitter);
+    });
+}
+
 pub fn resolve_ai_security_approval_cmd(
     approval_id: String,
     approved: bool,
 ) -> Result<AiCodingResponse, String> {
     resolve_ai_security_approval(approval_id, approved).map_err(|e| e.to_string())
+}
+
+pub fn resolve_ai_security_approval_stream_cmd(
+    approval_id: String,
+    approved: bool,
+    sink: StreamSink<AiStreamEvent>,
+) {
+    std::thread::spawn(move || {
+        let emitter = Arc::new(move |ev: AiStreamEvent| {
+            let _ = sink.add(ev);
+        });
+        let _ = resolve_ai_security_approval_stream(approval_id, approved, emitter);
+    });
 }
 
 pub fn scan_project_security_cmd(project_dir: String) -> Result<SecurityScanReport, String> {
@@ -147,6 +174,50 @@ pub fn run_linux_command_cmd(
 ) -> Result<LinuxCommandResult, String> {
     run_linux_command(&PathBuf::from(project_dir), &command, timeout_secs)
         .map_err(|e| e.to_string())
+}
+
+pub fn start_terminal_session_cmd(
+    project_dir: String,
+    command: String,
+    sink: StreamSink<TerminalStreamEvent>,
+) {
+    let sink_arc = Arc::new(sink);
+    let err_sink = Arc::clone(&sink_arc);
+    let event_sink = Arc::clone(&sink_arc);
+    if let Err(err) = start_interactive_terminal_session(
+        &PathBuf::from(project_dir),
+        &command,
+        move |ev| {
+            let _ = event_sink.add(ev);
+        },
+    ) {
+        let _ = err_sink.add(TerminalStreamEvent {
+            session_id: String::new(),
+            chunk: format!("{}\n", err),
+            is_stderr: true,
+            waiting_for_input: false,
+            is_finished: true,
+            exit_code: Some(1),
+            duration_ms: 0,
+        });
+    }
+}
+
+pub fn send_terminal_input_cmd(
+    session_id: String,
+    input: String,
+    append_newline: bool,
+) -> Result<TerminalSessionStatus, String> {
+    send_terminal_session_input(&session_id, &input, append_newline, 250)
+        .map_err(|e| e.to_string())
+}
+
+pub fn stop_terminal_session_cmd(session_id: String) -> Result<(), String> {
+    stop_terminal_session(&session_id).map_err(|e| e.to_string())
+}
+
+pub fn list_active_terminal_sessions_cmd() -> Vec<TerminalSessionStatus> {
+    list_active_terminal_sessions()
 }
 
 pub fn start_linux_server_cmd(

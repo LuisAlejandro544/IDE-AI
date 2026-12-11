@@ -19,11 +19,11 @@ Está pensado para desarrolladores que programan directamente desde su teléfono
 
 | Capa | Tecnología | Rol |
 | :--- | :--- | :--- |
-| **Interfaz Móvil** | **Flutter** (`stable`) + **Dart** | 6 pantallas independientes (`Proyectos`, `Ajustes`, `Editor`, `AI Studio`, `Terminal Linux`, `Preview`), barra táctil de símbolos y modales (`Explorador`, `Cápsula del Tiempo`). |
-| **Motor Nativo** | **Rust** (`stable`) | Workspaces, coloreado/diagnósticos, edición por línea, snapshots (`snapshots.rs`), agente AI (`ai_agent.rs`), Escudo de Seguridad (`security_shield.rs`), servidor HTTP (`preview_server.rs`) y Linux (`linux_env.rs`). |
+| **Interfaz Móvil** | **Flutter** (`stable`) + **Dart** | 6 pantallas independientes (`Proyectos`, `Ajustes`, `Editor`, `AI Studio`, `Terminal Linux`, `Preview`), editor profesional `re_editor`, barra táctil de símbolos y modales (`Explorador`, `Cápsula del Tiempo`). |
+| **Motor Nativo** | **Rust** (`stable`) | Workspaces, diagnósticos, edición por línea, snapshots (`snapshots.rs`), agente AI SSE (`ai_agent.rs`), Escudo de Seguridad (`security_shield.rs`), servidor HTTP (`preview_server.rs`) y terminal interactiva (`linux_env.rs`). |
 | **Escudo Antivirus** | **OSV.dev** + **yara-x** + Cuarentena | Pre-verificación `OpenSSF Malicious Packages` (`MAL-*`), reglas locales YARA-X / Rust puro (64 y 32 bits), `--ignore-scripts`, inspección de `.whl`/`.tar.gz` y Firewall de comandos. |
-| **Entorno Linux Embebido** | **PRoot** + **Alpine Linux** (`aarch64` / `armv7`) | Shell Linux real sin root dentro del teléfono para ARM 32 y 64 bits, cumpliendo W^X de Android 10+ desde `nativeLibraryDir`. |
-| **Puente FFI** | `flutter_rust_bridge` `2.13.0` + `cargo-ndk` | Comunicación tipada asíncrona y síncrona entre Dart y Rust para Android ARM de **32 y 64 bits**. |
+| **Entorno Linux Embebido** | **PRoot** + **Alpine Linux** (`aarch64` / `armv7`) | Shell Linux real sin root e interactiva (`stdin`/`y/n`/`Ctrl+C`) para ARM 32 y 64 bits, cumpliendo W^X de Android 10+ desde `nativeLibraryDir`. |
+| **Puente FFI** | `flutter_rust_bridge` `2.13.0` + `cargo-ndk` | Comunicación tipada asíncrona, síncrona y en *streams* en tiempo real entre Dart y Rust para Android ARM de **32 y 64 bits**. |
 | **Seguridad Local** | `flutter_secure_storage` `11.x` | Almacenamiento cifrado en dispositivo (Android Keystore) para la API Key del usuario. |
 | **CI/CD en la Nube** | GitHub Actions + scripts `.sh` | Compilación automática de 2 **APKs Debug** separados (`arm64-v8a` y `armeabi-v7a`) con caché de Flutter, Rust, Linux assets y Gradle sin necesidad de PC. |
 
@@ -33,11 +33,11 @@ Está pensado para desarrolladores que programan directamente desde su teléfono
 
 - **Hub Principal (`Proyectos` y `Ajustes`)**:
   1. **Proyectos**: Centro de proyectos con búsqueda, plantillas iniciales (*App Interactiva*, *Landing Moderna*, *Juego Canvas 2D*, *Web en Blanco*) y exportación a `.zip`.
-  2. **Ajustes y API Key**: Bóveda local para elegir proveedor (`Gemini API` u `OpenAI / Compatible`), clave personal, modelo y preferencias del editor.
+  2. **Ajustes y API Key**: Bóveda local para elegir proveedor (`Gemini API`, `OpenAI / Compatible` o **`NVIDIA NIM`** para pruebas con `minimaxai/minimax-m3.1-flash`), clave personal, modelo y preferencias del editor.
 - **Dentro de un Proyecto (`Editor`, `AI Studio`, `Linux` y `Preview`, con botón atrás)**:
-  3. **Editor**: Pestañas múltiples, numeración de líneas, coloreado de sintaxis en Rust, diagnósticos estructurales, acceso a **Cápsula del Tiempo** y barra rápida de símbolos.
-  4. **AI Studio**: Agente autónomo con **8 herramientas reales** (*Function Calling*), traza inspeccionable de herramientas, confirmación interactiva ante alertas de seguridad, aviso en advertencias leves y reversión instantánea por snapshot.
-  5. **Terminal Linux**: Shell real Alpine + PRoot montada en `/workspace`, instalador rápido de paquetes, botón de auditoría manual **YARA-X + OSV.dev** y gestor de servidores en segundo plano conectados a Preview.
+  3. **Editor**: Basado en `re_editor` + `re_highlight` (licencia MIT) con tema *Apothecary Forge*, numeración de líneas, plegado de código (*code folding*), deshacer/rehacer, buscar y reemplazar (Regex/`Aa`), diagnósticos en Rust y **Cápsula del Tiempo**.
+  4. **AI Studio**: Agente autónomo en **streaming SSE en tiempo real** con **10 herramientas reales** visibles en vivo conforme se ejecutan, selector en el mismo chat del **nivel de razonamiento** (`Desactivado`, `Bajo`, `Medio`, `Alto`, `Máximo`), **pastilla colapsable de razonamiento** (`Pensando` / `Razonamiento`) para inspeccionar el pensamiento del modelo bajo demanda, controles compartidos `y/n` para terminal interactiva, confirmación de seguridad y reversión instantánea por snapshot.
+  5. **Terminal Linux**: Shell real Alpine + PRoot interactiva en tiempo real (`y/n`, `stdin`, `Ctrl+C`, `Ctrl+D`) compartida entre usuario y AI, instalador rápido de paquetes, auditoría manual **YARA-X + OSV.dev** y gestor de servidores en segundo plano.
   6. **Vista Previa**: Navegador integrado conectado al servidor HTTP estático de Rust (`127.0.0.1`) o a cualquier servidor Linux activo (Node, Python, Vite), con consola JS en vivo y botón **"Enviar a AI"**.
 
 ---
@@ -60,4 +60,4 @@ El repositorio incluye el flujo `.github/workflows/build_android_apk.yml` apoyad
 - [STRUCTURE.md](./STRUCTURE.md) — Árbol completo de archivos y módulos del repositorio.
 - [AI_CONTEXT.md](./AI_CONTEXT.md) — Contexto técnico, entorno Linux PRoot/Alpine y restricciones de diseño.
 - [AGENTS.md](./AGENTS.md) — Reglas y convenciones para agentes de programación que trabajen en este código.
-- [README_AI.md](./README_AI.md) — Funcionamiento interno del agente AI, sus 8 herramientas reales y protocolos soportados.
+- [README_AI.md](./README_AI.md) — Funcionamiento interno del agente AI, streaming SSE y sus 10 herramientas reales.

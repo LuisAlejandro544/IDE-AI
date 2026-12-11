@@ -4,21 +4,27 @@
 //!    usando `flate2` + `tar`, configurando DNS (`/etc/resolv.conf`) y repositorios `apk`.
 //! 2. Ejecución de comandos Linux reales vía `libproot.so` (`nativeLibraryDir`) con montaje directo
 //!    del proyecto activo en `/workspace`, cumpliendo con las políticas W^X de Android 10+.
-//! 3. Gestión de servidores dev en segundo plano (`node`, `python`, `vite`, etc.) con logs y puertos
+//! 3. Sesiones de terminal interactivas bidireccionales (stdin/stdout/stderr en vivo) compartidas
+//!    entre el usuario y la AI para responder prompts como `y/n`, contraseñas o REPLs.
+//! 4. Gestión de servidores dev en segundo plano (`node`, `python`, `vite`, etc.) con logs y puertos
 //!    para conectarlos directamente al WebView de Vista Previa.
 
 use anyhow::{bail, Context, Result};
 use flate2::read::GzDecoder;
 use once_cell::sync::OnceCell;
+use std::collections::HashMap;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::{Mutex, RwLock};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tar::{Archive, EntryType};
 
-pub use crate::api::models::{LinuxBackgroundServer, LinuxCommandResult, LinuxStatus};
+pub use crate::api::models::{
+    LinuxBackgroundServer, LinuxCommandResult, LinuxStatus, TerminalSessionStatus,
+    TerminalStreamEvent,
+};
 
 const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 const ROOTFS_DIR_NAME: &str = "linux_rootfs";
@@ -37,8 +43,46 @@ struct ActiveBgServer {
     child: Child,
 }
 
+struct InteractiveSessionState {
+    session_id: String,
+    command: String,
+    started: Instant,
+    is_running: bool,
+    waiting_for_input: bool,
+    exit_code: Option<i32>,
+    output: String,
+    last_output_at: Instant,
+    event_sink: Option<Arc<dyn Fn(TerminalStreamEvent) + Send + Sync>>,
+}
+
+pub struct InteractiveTerminalSession {
+    state: Mutex<InteractiveSessionState>,
+    stdin: Mutex<Option<ChildStdin>>,
+    child: Mutex<Child>,
+}
+
+#[derive(Debug, Clone)]
+pub enum AiTerminalStepOutcome {
+    Finished {
+        exit_code: i32,
+        output: String,
+        duration_ms: u32,
+    },
+    WaitingForInput {
+        session_id: String,
+        output: String,
+        duration_ms: u32,
+    },
+    TimedOut {
+        output: String,
+        duration_ms: u32,
+    },
+}
+
 static RUNTIME_CFG: OnceCell<RwLock<Option<LinuxRuntimeConfig>>> = OnceCell::new();
 static BG_SERVERS: OnceCell<Mutex<Vec<ActiveBgServer>>> = OnceCell::new();
+static TERMINAL_SESSIONS: OnceCell<Mutex<HashMap<String, Arc<InteractiveTerminalSession>>>> =
+    OnceCell::new();
 
 fn cfg_lock() -> &'static RwLock<Option<LinuxRuntimeConfig>> {
     RUNTIME_CFG.get_or_init(|| RwLock::new(None))
@@ -46,6 +90,10 @@ fn cfg_lock() -> &'static RwLock<Option<LinuxRuntimeConfig>> {
 
 fn bg_servers_lock() -> &'static Mutex<Vec<ActiveBgServer>> {
     BG_SERVERS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn terminal_sessions_lock() -> &'static Mutex<HashMap<String, Arc<InteractiveTerminalSession>>> {
+    TERMINAL_SESSIONS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 fn now_ms() -> u128 {
@@ -308,12 +356,529 @@ fn prepare_proot_command(
     cmd.env("HOME", "/root");
     cmd.env("TERM", "xterm-256color");
     cmd.env("LANG", "C.UTF-8");
+    cmd.env("PYTHONUNBUFFERED", "1");
     cmd.env(
         "PATH",
         "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
     );
     cmd.env_remove("LD_PRELOAD");
     Ok(cmd)
+}
+
+fn append_capped_output(buf: &mut String, chunk: &str) {
+    buf.push_str(chunk);
+    if buf.len() > MAX_OUTPUT_BYTES {
+        let mut cut = buf.len() - MAX_OUTPUT_BYTES;
+        while cut < buf.len() && !buf.is_char_boundary(cut) {
+            cut += 1;
+        }
+        *buf = format!("... [inicio recortado] ...\n{}", &buf[cut..]);
+    }
+}
+
+fn tail_output(output: &str, max_chars: usize) -> String {
+    let count = output.chars().count();
+    if count <= max_chars {
+        output.to_string()
+    } else {
+        output
+            .chars()
+            .skip(count - max_chars)
+            .collect::<String>()
+    }
+}
+
+/// Detecta heurísticamente si la salida reciente de un proceso espera respuesta interactiva (`y/n`, prompt, contraseña, REPL).
+pub fn looks_like_interactive_prompt(output: &str) -> bool {
+    let tail: String = output
+        .chars()
+        .rev()
+        .take(220)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    let trimmed_end = tail.trim_end_matches(' ');
+    let last_line = tail.lines().last().unwrap_or(&tail);
+    let lower = last_line.to_ascii_lowercase();
+
+    if lower.contains("[y/n]")
+        || lower.contains("(y/n)")
+        || lower.contains("[yes/no]")
+        || lower.contains("(yes/no)")
+        || lower.contains("(s/n)")
+        || lower.contains("[s/n]")
+        || lower.contains("continue?")
+        || lower.contains("proceed?")
+        || lower.contains("overwrite?")
+        || lower.contains("confirm")
+        || lower.contains("password")
+        || lower.contains("passphrase")
+        || lower.contains("press enter")
+        || lower.contains("presiona enter")
+        || lower.contains("ok to proceed")
+        || lower.contains("is this ok")
+    {
+        return true;
+    }
+
+    // Si no termina con salto de línea y termina en `?`, `:`, `>`, `$`, `#` o `>>>`
+    if !tail.ends_with('\n') && !trimmed_end.is_empty() {
+        if trimmed_end.ends_with('?')
+            || trimmed_end.ends_with(':')
+            || trimmed_end.ends_with(">>>")
+            || trimmed_end.ends_with("...")
+            || trimmed_end.ends_with('$')
+            || trimmed_end.ends_with('#')
+            || trimmed_end.ends_with('>')
+        {
+            return true;
+        }
+    }
+
+    false
+}
+
+fn spawn_stream_reader<R: Read + Send + 'static>(
+    mut reader: R,
+    session: Arc<InteractiveTerminalSession>,
+    is_stderr: bool,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 1024];
+        while let Ok(n) = reader.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            let text = String::from_utf8_lossy(&buf[..n]).to_string();
+            let event = {
+                let Ok(mut st) = session.state.lock() else {
+                    break;
+                };
+                append_capped_output(&mut st.output, &text);
+                st.last_output_at = Instant::now();
+                st.waiting_for_input = false;
+                let duration_ms = st.started.elapsed().as_millis().min(u32::MAX as u128) as u32;
+                st.event_sink.as_ref().map(|sink| {
+                    (
+                        Arc::clone(sink),
+                        TerminalStreamEvent {
+                            session_id: st.session_id.clone(),
+                            chunk: text,
+                            is_stderr,
+                            waiting_for_input: false,
+                            is_finished: false,
+                            exit_code: None,
+                            duration_ms,
+                        },
+                    )
+                })
+            };
+            if let Some((sink, ev)) = event {
+                sink(ev);
+            }
+        }
+    })
+}
+
+fn spawn_interactive_session_from_command(
+    mut cmd: Command,
+    command_label: &str,
+    sink: Option<Arc<dyn Fn(TerminalStreamEvent) + Send + Sync>>,
+) -> Result<Arc<InteractiveTerminalSession>> {
+    cmd.stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = cmd
+        .spawn()
+        .context("Error al iniciar el proceso interactivo en Linux")?;
+
+    let stdin = child.stdin.take();
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+
+    let session_id = format!("term_{}", now_ms());
+    let session = Arc::new(InteractiveTerminalSession {
+        state: Mutex::new(InteractiveSessionState {
+            session_id: session_id.clone(),
+            command: command_label.to_string(),
+            started: Instant::now(),
+            is_running: true,
+            waiting_for_input: false,
+            exit_code: None,
+            output: String::new(),
+            last_output_at: Instant::now(),
+            event_sink: sink.clone(),
+        }),
+        stdin: Mutex::new(stdin),
+        child: Mutex::new(child),
+    });
+
+    if let Ok(mut map) = terminal_sessions_lock().lock() {
+        // Limpia sesiones finalizadas antiguas para mantener la memoria acotada.
+        map.retain(|_, s| s.state.lock().map(|st| st.is_running).unwrap_or(false));
+        map.insert(session_id.clone(), Arc::clone(&session));
+    }
+
+    if let Some(cb) = &sink {
+        cb(TerminalStreamEvent {
+            session_id: session_id.clone(),
+            chunk: String::new(),
+            is_stderr: false,
+            waiting_for_input: false,
+            is_finished: false,
+            exit_code: None,
+            duration_ms: 0,
+        });
+    }
+
+    let out_handle = stdout.map(|r| spawn_stream_reader(r, Arc::clone(&session), false));
+    let err_handle = stderr.map(|r| spawn_stream_reader(r, Arc::clone(&session), true));
+
+    let mon_session = Arc::clone(&session);
+    std::thread::spawn(move || {
+        let mut exit_code_val = -1;
+        loop {
+            let status_res = {
+                let Ok(mut ch) = mon_session.child.lock() else {
+                    break;
+                };
+                ch.try_wait()
+            };
+
+            match status_res {
+                Ok(Some(status)) => {
+                    exit_code_val = status.code().unwrap_or(-1);
+                    break;
+                }
+                Ok(None) => {
+                    let prompt_event = {
+                        if let Ok(mut st) = mon_session.state.lock() {
+                            let idle = st.last_output_at.elapsed();
+                            let prompt_hit = !st.waiting_for_input
+                                && ((idle >= Duration::from_millis(350)
+                                    && looks_like_interactive_prompt(&st.output))
+                                    || (idle >= Duration::from_millis(2800)
+                                        && !st.output.is_empty()));
+                            if prompt_hit {
+                                st.waiting_for_input = true;
+                                let duration_ms =
+                                    st.started.elapsed().as_millis().min(u32::MAX as u128) as u32;
+                                st.event_sink.as_ref().map(|s| {
+                                    (
+                                        Arc::clone(s),
+                                        TerminalStreamEvent {
+                                            session_id: st.session_id.clone(),
+                                            chunk: String::new(),
+                                            is_stderr: false,
+                                            waiting_for_input: true,
+                                            is_finished: false,
+                                            exit_code: None,
+                                            duration_ms,
+                                        },
+                                    )
+                                })
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some((s, ev)) = prompt_event {
+                        s(ev);
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Err(_) => break,
+            }
+        }
+
+        if let Some(h) = out_handle {
+            let _ = h.join();
+        }
+        if let Some(h) = err_handle {
+            let _ = h.join();
+        }
+        if let Ok(mut sin) = mon_session.stdin.lock() {
+            *sin = None;
+        }
+
+        let finish_event = {
+            if let Ok(mut st) = mon_session.state.lock() {
+                st.is_running = false;
+                st.waiting_for_input = false;
+                st.exit_code = Some(exit_code_val);
+                let duration_ms = st.started.elapsed().as_millis().min(u32::MAX as u128) as u32;
+                let sink_opt = st.event_sink.take();
+                sink_opt.map(|s| {
+                    (
+                        s,
+                        TerminalStreamEvent {
+                            session_id: st.session_id.clone(),
+                            chunk: String::new(),
+                            is_stderr: false,
+                            waiting_for_input: false,
+                            is_finished: true,
+                            exit_code: Some(exit_code_val),
+                            duration_ms,
+                        },
+                    )
+                })
+            } else {
+                None
+            }
+        };
+
+        if let Some((s, ev)) = finish_event {
+            s(ev);
+        }
+    });
+
+    Ok(session)
+}
+
+/// Inicia una sesión interactiva en Alpine Linux (PRoot) enviando eventos en tiempo real.
+pub fn start_interactive_terminal_session<F>(
+    project_dir: &Path,
+    command: &str,
+    on_event: F,
+) -> Result<String>
+where
+    F: Fn(TerminalStreamEvent) + Send + Sync + 'static,
+{
+    let trimmed = command.trim();
+    if trimmed.is_empty() {
+        bail!("El comando de terminal no puede estar vacío.");
+    }
+    let cfg = get_linux_runtime_config()
+        .context("El runtime Android de Linux aún no ha sido inicializado.")?;
+    let cmd = prepare_proot_command(&cfg, project_dir, trimmed)?;
+    let session = spawn_interactive_session_from_command(cmd, trimmed, Some(Arc::new(on_event)))?;
+    let id = session
+        .state
+        .lock()
+        .map(|s| s.session_id.clone())
+        .unwrap_or_default();
+    Ok(id)
+}
+
+/// Envía entrada estándar (`y`, `n`, texto, `CTRL+C`, `CTRL+D`) a una sesión interactiva activa.
+pub fn send_terminal_session_input(
+    session_id: &str,
+    input: &str,
+    append_newline: bool,
+    wait_ms: u64,
+) -> Result<TerminalSessionStatus> {
+    let session = {
+        let map = terminal_sessions_lock()
+            .lock()
+            .map_err(|_| anyhow::anyhow!("No se pudo acceder a las sesiones de terminal"))?;
+        map.get(session_id)
+            .cloned()
+            .with_context(|| format!("No se encontró la sesión de terminal '{}'.", session_id))?
+    };
+
+    let normalized = input.trim();
+    if normalized.eq_ignore_ascii_case("CTRL+C") || input == "\x03" {
+        if let Ok(mut ch) = session.child.lock() {
+            let _ = ch.kill();
+        }
+        let echo_ev = if let Ok(mut st) = session.state.lock() {
+            append_capped_output(&mut st.output, "^C\n");
+            let duration_ms = st.started.elapsed().as_millis().min(u32::MAX as u128) as u32;
+            st.event_sink.as_ref().map(|s| {
+                (
+                    Arc::clone(s),
+                    TerminalStreamEvent {
+                        session_id: st.session_id.clone(),
+                        chunk: "^C\n".to_string(),
+                        is_stderr: false,
+                        waiting_for_input: false,
+                        is_finished: false,
+                        exit_code: None,
+                        duration_ms,
+                    },
+                )
+            })
+        } else {
+            None
+        };
+        if let Some((s, ev)) = echo_ev {
+            s(ev);
+        }
+    } else if normalized.eq_ignore_ascii_case("CTRL+D") || input == "\x04" {
+        if let Ok(mut sin) = session.stdin.lock() {
+            *sin = None;
+        }
+    } else {
+        let payload = if append_newline {
+            format!("{}\n", input)
+        } else {
+            input.to_string()
+        };
+        {
+            let mut sin_guard = session
+                .stdin
+                .lock()
+                .map_err(|_| anyhow::anyhow!("Error accediendo a stdin de la sesión"))?;
+            let Some(stdin_pipe) = sin_guard.as_mut() else {
+                bail!("La sesión '{}' ya cerró su entrada estándar.", session_id);
+            };
+            stdin_pipe
+                .write_all(payload.as_bytes())
+                .context("Error escribiendo en stdin del proceso")?;
+            stdin_pipe.flush()?;
+        }
+        let echo_line = if payload.ends_with('\n') {
+            format!("» {}", payload)
+        } else {
+            format!("» {}\n", payload)
+        };
+        let echo_ev = if let Ok(mut st) = session.state.lock() {
+            append_capped_output(&mut st.output, &echo_line);
+            st.waiting_for_input = false;
+            st.last_output_at = Instant::now();
+            let duration_ms = st.started.elapsed().as_millis().min(u32::MAX as u128) as u32;
+            st.event_sink.as_ref().map(|s| {
+                (
+                    Arc::clone(s),
+                    TerminalStreamEvent {
+                        session_id: st.session_id.clone(),
+                        chunk: echo_line,
+                        is_stderr: false,
+                        waiting_for_input: false,
+                        is_finished: false,
+                        exit_code: None,
+                        duration_ms,
+                    },
+                )
+            })
+        } else {
+            None
+        };
+        if let Some((s, ev)) = echo_ev {
+            s(ev);
+        }
+    }
+
+    if wait_ms > 0 {
+        let deadline = Instant::now() + Duration::from_millis(wait_ms);
+        while Instant::now() < deadline {
+            if let Ok(st) = session.state.lock() {
+                if !st.is_running || st.waiting_for_input {
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    get_terminal_session_status(&session)
+}
+
+fn get_terminal_session_status(session: &InteractiveTerminalSession) -> Result<TerminalSessionStatus> {
+    let st = session
+        .state
+        .lock()
+        .map_err(|_| anyhow::anyhow!("No se pudo leer estado de la sesión"))?;
+    Ok(TerminalSessionStatus {
+        session_id: st.session_id.clone(),
+        command: st.command.clone(),
+        is_running: st.is_running,
+        waiting_for_input: st.waiting_for_input,
+        exit_code: st.exit_code,
+        output_tail: tail_output(&st.output, 6000),
+        duration_ms: st.started.elapsed().as_millis().min(u32::MAX as u128) as u32,
+    })
+}
+
+/// Detiene a la fuerza una sesión interactiva activa.
+pub fn stop_terminal_session(session_id: &str) -> Result<()> {
+    let session = {
+        let map = terminal_sessions_lock()
+            .lock()
+            .map_err(|_| anyhow::anyhow!("No se pudo acceder a las sesiones"))?;
+        map.get(session_id)
+            .cloned()
+            .with_context(|| format!("No se encontró la sesión '{}'.", session_id))?
+    };
+    if let Ok(mut ch) = session.child.lock() {
+        let _ = ch.kill();
+    }
+    Ok(())
+}
+
+/// Lista las sesiones de terminal activas (o recién terminadas) para que usuario y AI compartan visibilidad.
+pub fn list_active_terminal_sessions() -> Vec<TerminalSessionStatus> {
+    let Ok(map) = terminal_sessions_lock().lock() else {
+        return Vec::new();
+    };
+    let mut list: Vec<TerminalSessionStatus> = map
+        .values()
+        .filter_map(|s| get_terminal_session_status(s).ok())
+        .filter(|st| st.is_running)
+        .collect();
+    list.sort_by(|a, b| b.session_id.cmp(&a.session_id));
+    list
+}
+
+/// Ejecuta un comando para la AI devolviendo salida final O pausando en `WaitingForInput` si pide `y/n`.
+pub fn run_terminal_session_for_ai(
+    project_dir: &Path,
+    command: &str,
+    timeout_secs: u32,
+) -> Result<AiTerminalStepOutcome> {
+    let trimmed = command.trim();
+    if trimmed.is_empty() {
+        bail!("El comando de terminal no puede estar vacío.");
+    }
+    let cfg = get_linux_runtime_config()
+        .context("El runtime Android de Linux aún no ha sido inicializado.")?;
+    let cmd = prepare_proot_command(&cfg, project_dir, trimmed)?;
+    let session = spawn_interactive_session_from_command(cmd, trimmed, None)?;
+
+    let limit = Duration::from_secs(timeout_secs.clamp(2, 180) as u64);
+    let started = Instant::now();
+
+    loop {
+        if let Ok(st) = session.state.lock() {
+            let duration_ms = st.started.elapsed().as_millis().min(u32::MAX as u128) as u32;
+            if !st.is_running {
+                return Ok(AiTerminalStepOutcome::Finished {
+                    exit_code: st.exit_code.unwrap_or(-1),
+                    output: st.output.clone(),
+                    duration_ms,
+                });
+            }
+            if st.waiting_for_input {
+                return Ok(AiTerminalStepOutcome::WaitingForInput {
+                    session_id: st.session_id.clone(),
+                    output: tail_output(&st.output, 6000),
+                    duration_ms,
+                });
+            }
+        }
+
+        if started.elapsed() >= limit {
+            if let Ok(mut ch) = session.child.lock() {
+                let _ = ch.kill();
+            }
+            std::thread::sleep(Duration::from_millis(80));
+            let output = session
+                .state
+                .lock()
+                .map(|st| st.output.clone())
+                .unwrap_or_default();
+            return Ok(AiTerminalStepOutcome::TimedOut {
+                output,
+                duration_ms: started.elapsed().as_millis().min(u32::MAX as u128) as u32,
+            });
+        }
+
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 fn read_capped_stream<R: Read + Send + 'static>(mut reader: R) -> std::thread::JoinHandle<String> {
@@ -539,6 +1104,32 @@ mod tests {
         assert!(args.contains(&"-0".to_string()));
         assert!(args.contains(&"/data/projects/app1:/workspace".to_string()));
         assert_eq!(args.last().unwrap(), "node -v");
+    }
+
+    #[test]
+    fn detects_interactive_yes_no_prompts() {
+        assert!(looks_like_interactive_prompt("Do you want to continue? [Y/n] "));
+        assert!(looks_like_interactive_prompt("Overwrite file? (y/n) "));
+        assert!(looks_like_interactive_prompt("Enter project name: "));
+        assert!(!looks_like_interactive_prompt("Installing packages...\nDone\n"));
+    }
+
+    #[test]
+    fn interactive_session_handles_stdin_prompt_and_response() {
+        let mut cmd = Command::new("/bin/sh");
+        cmd.args([
+            "-c",
+            "printf 'Continuar? [y/n] '; read ans; echo \"elegido:$ans\"",
+        ]);
+        let session = spawn_interactive_session_from_command(cmd, "prompt_test", None).unwrap();
+        let sid = session.state.lock().unwrap().session_id.clone();
+
+        // Espera brevemente a que aparezca el prompt y luego envía "y".
+        std::thread::sleep(Duration::from_millis(500));
+        let st = send_terminal_session_input(&sid, "y", true, 1500).unwrap();
+        assert!(!st.is_running);
+        assert_eq!(st.exit_code, Some(0));
+        assert!(st.output_tail.contains("elegido:y"));
     }
 
     #[test]

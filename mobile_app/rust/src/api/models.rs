@@ -70,6 +70,17 @@ pub struct CodeDiagnostic {
 pub enum AiProviderKind {
     GeminiRest,
     OpenAiCompatible,
+    NvidiaNim,
+}
+
+/// Nivel de esfuerzo de razonamiento configurable directamente desde AI Studio.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum AiReasoningEffort {
+    Off,
+    Low,
+    Medium,
+    High,
+    Max,
 }
 
 /// Mensaje previo de conversación enviado como historial a la AI.
@@ -96,6 +107,7 @@ pub struct AiCodingRequest {
     pub api_key: String,
     pub model: String,
     pub base_url: String,
+    pub reasoning_effort: AiReasoningEffort,
     pub user_prompt: String,
     pub project_dir: String,
     pub active_file_path: String,
@@ -145,10 +157,11 @@ pub struct SecurityScanReport {
     pub quarantine_applied: bool,
 }
 
-/// Respuesta estructurada del agente AI (incluyendo trazas de herramientas, snapshot y seguridad).
+/// Respuesta estructurada del agente AI (incluyendo trazas de herramientas, razonamiento, snapshot y seguridad).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AiCodingResponse {
     pub explanation: String,
+    pub reasoning_text: String,
     pub proposed_files: Vec<ProposedFileChange>,
     pub raw_reply: String,
     pub tool_logs: Vec<AiToolCallLog>,
@@ -188,6 +201,55 @@ pub struct LinuxCommandResult {
     pub exit_code: i32,
     pub timed_out: bool,
     pub duration_ms: u32,
+}
+
+/// Estado de una sesión interactiva de terminal Linux (compartida entre usuario y AI).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TerminalSessionStatus {
+    pub session_id: String,
+    pub command: String,
+    pub is_running: bool,
+    pub waiting_for_input: bool,
+    pub exit_code: Option<i32>,
+    pub output_tail: String,
+    pub duration_ms: u32,
+}
+
+/// Evento en tiempo real emitido por una sesión interactiva de terminal Linux hacia Flutter.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TerminalStreamEvent {
+    pub session_id: String,
+    pub chunk: String,
+    pub is_stderr: bool,
+    pub waiting_for_input: bool,
+    pub is_finished: bool,
+    pub exit_code: Option<i32>,
+    pub duration_ms: u32,
+}
+
+/// Tipo de evento en tiempo real emitido por el agente AI durante streaming.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum AiStreamEventKind {
+    Status,
+    ReasoningDelta,
+    TextDelta,
+    ToolStarted,
+    ToolFinished,
+    FilesTouched,
+    Completed,
+    Error,
+}
+
+/// Evento en tiempo real del flujo AI (tokens de texto + herramientas en vivo + respuesta final).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiStreamEvent {
+    pub kind: AiStreamEventKind,
+    pub text: String,
+    pub tool_name: Option<String>,
+    pub tool_args_summary: Option<String>,
+    pub tool_log: Option<AiToolCallLog>,
+    pub touched_files: Vec<String>,
+    pub final_response: Option<AiCodingResponse>,
 }
 
 /// Snapshot guardado de un proyecto para restauración instantánea ("Cápsula del Tiempo").

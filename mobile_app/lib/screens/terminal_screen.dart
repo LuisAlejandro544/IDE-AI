@@ -1,10 +1,12 @@
-// Pantalla `TerminalScreen`: Entorno Linux real (Alpine + PRoot) dentro de cada proyecto.
-// Permite instalar paquetes (`apk add nodejs npm python3 git`), ejecutar scripts,
-// gestionar servidores en segundo plano conectados a Preview y consultar comandos recientes.
+// Pantalla `TerminalScreen`: Entorno Linux real (Alpine + PRoot) interactivo y compartido.
+// Transmite salida en tiempo real, soporta entrada estándar interactiva (`y/n`, texto,
+// Enter, `CTRL+C`, `CTRL+D`) tanto para comandos del usuario como sesiones iniciadas
+// por AI Studio, además de instalar paquetes (`apk`) y gestionar servidores dev.
 
 import 'package:material_ui/material_ui.dart';
 import '../models/ide_models.dart';
 import '../services/ide_controller.dart';
+import '../src/rust/api/models.dart';
 import '../theme/apothecary_theme.dart';
 import '../widgets/security_approval_sheet.dart';
 
@@ -20,8 +22,9 @@ class TerminalScreen extends StatefulWidget {
 class _TerminalScreenState extends State<TerminalScreen> {
   final TextEditingController _cmdController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
+  int _lastOutputLen = 0;
 
-  static const List<String> _quickSymbols = [
+  static const List<String> _shellQuickSymbols = [
     '|',
     '>',
     '&&',
@@ -33,30 +36,89 @@ class _TerminalScreenState extends State<TerminalScreen> {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_onControllerUpdated);
+  }
+
+  @override
   void dispose() {
+    widget.controller.removeListener(_onControllerUpdated);
     _cmdController.dispose();
     _scrollController.dispose();
     super.dispose();
   }
 
-  Future<void> _execute([String? overrideCmd]) async {
-    final cmd = (overrideCmd ?? _cmdController.text).trim();
-    if (cmd.isEmpty || widget.controller.isTerminalRunning) return;
-    if (overrideCmd == null) {
+  void _onControllerUpdated() {
+    final liveLen = (widget.controller.activeTerminalSession?.output.length ?? 0) +
+        widget.controller.terminalHistory.length * 1000;
+    if (liveLen != _lastOutputLen) {
+      _lastOutputLen = liveLen;
+      _scrollToBottom();
+    }
+  }
+
+  void _scrollToBottom() {
+    if (!mounted || !_scrollController.hasClients) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _scrollController.hasClients) {
+        _scrollController.animateTo(
+          _scrollController.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  String? _activeInteractiveTargetId() {
+    final c = widget.controller;
+    if (c.activeTerminalSession != null &&
+        c.activeTerminalSession!.sessionId.isNotEmpty) {
+      return c.activeTerminalSession!.sessionId;
+    }
+    if (c.activeBackgroundTerminalSessions.isNotEmpty) {
+      return c.activeBackgroundTerminalSessions.first.sessionId;
+    }
+    return null;
+  }
+
+  Future<void> _submitBar([String? overrideText]) async {
+    final c = widget.controller;
+    final interactiveTargetId = _activeInteractiveTargetId();
+    final raw = overrideText ?? _cmdController.text;
+
+    if (interactiveTargetId != null) {
+      if (overrideText == null) {
+        _cmdController.clear();
+      }
+      await c.sendTerminalInput(
+        raw,
+        targetSessionId: interactiveTargetId,
+        appendNewline: true,
+      );
+      _scrollToBottom();
+      return;
+    }
+
+    final cmd = raw.trim();
+    if (cmd.isEmpty || c.isTerminalRunning) return;
+    if (overrideText == null) {
       _cmdController.clear();
     }
-    await widget.controller.runTerminalCommand(cmd);
-    if (mounted && _scrollController.hasClients) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (_scrollController.hasClients) {
-          _scrollController.animateTo(
-            _scrollController.position.maxScrollExtent,
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOut,
-          );
-        }
-      });
-    }
+    await c.runTerminalCommand(cmd);
+    _scrollToBottom();
+  }
+
+  Future<void> _sendQuickControl(String value, {String? sessionId}) async {
+    final targetId = sessionId ?? _activeInteractiveTargetId();
+    if (targetId == null) return;
+    await widget.controller.sendTerminalInput(
+      value,
+      targetSessionId: targetId,
+      appendNewline: true,
+    );
+    _scrollToBottom();
   }
 
   void _insertSymbol(String sym) {
@@ -166,7 +228,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                   ),
                   onTap: () {
                     Navigator.pop(ctx);
-                    _execute(p.cmd);
+                    widget.controller.runTerminalCommand(p.cmd);
                   },
                 ),
               ),
@@ -369,6 +431,18 @@ class _TerminalScreenState extends State<TerminalScreen> {
     final serverCount =
         status.activeServers.where((s) => s.isRunning).length;
 
+    final liveSession = c.activeTerminalSession;
+    final sharedAiSessions = c.activeBackgroundTerminalSessions
+        .where((s) => s.isRunning && s.sessionId != liveSession?.sessionId)
+        .toList();
+    final hasInteractiveSession =
+        (liveSession != null && liveSession.sessionId.isNotEmpty) ||
+            sharedAiSessions.isNotEmpty;
+
+    final totalEntries = c.terminalHistory.length +
+        (liveSession != null ? 1 : 0) +
+        sharedAiSessions.length;
+
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(
@@ -385,7 +459,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
               style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
             ),
             Text(
-              'Alpine $archLabel · /workspace',
+              'Alpine $archLabel · /workspace · Interactiva',
               style: const TextStyle(
                 fontSize: 11,
                 color: ApothecaryColors.textSecondary,
@@ -460,7 +534,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                     c.isLinuxInitializing
                         ? 'Extrayendo Alpine Linux ($archLabel) por primera vez...'
                         : (status.isRootfsReady
-                            ? 'Entorno PRoot + Alpine listo · ${c.activeProject?.name ?? ""}'
+                            ? 'PRoot + Alpine interactivo · ${c.activeProject?.name ?? ""}'
                             : (status.hasProotBinary
                                 ? 'Alpine listo para extraer en el primer comando.'
                                 : 'PRoot requiere compilación APK completa desde Android CI.')),
@@ -490,7 +564,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
               backgroundColor: ApothecaryColors.bgPanel,
             ),
           Expanded(
-            child: c.terminalHistory.isEmpty
+            child: totalEntries == 0
                 ? ListView(
                     padding: const EdgeInsets.all(18),
                     children: [
@@ -507,7 +581,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             const Text(
-                              'Shell Alpine Linux Real',
+                              'Shell Alpine Linux Interactiva',
                               style: TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.w700,
@@ -516,7 +590,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                             ),
                             const SizedBox(height: 8),
                             const Text(
-                              'Tu proyecto actual está montado en /workspace. Tanto tú como AI Studio pueden instalar dependencias (apk, npm, pip), ejecutar scripts o levantar servidores.',
+                              'Tu proyecto está montado en /workspace. Tanto tú como la AI pueden ejecutar comandos interactivos, responder y/n, enviar texto a stdin o cancelar con Ctrl+C.',
                               style: TextStyle(
                                 color: ApothecaryColors.textSecondary,
                                 height: 1.45,
@@ -545,7 +619,7 @@ class _TerminalScreenState extends State<TerminalScreen> {
                                           color: ApothecaryColors.emerald,
                                         ),
                                       ),
-                                      onPressed: () => _execute(cmd),
+                                      onPressed: () => _submitBar(cmd),
                                     ),
                                   )
                                   .toList(),
@@ -558,106 +632,115 @@ class _TerminalScreenState extends State<TerminalScreen> {
                 : ListView.builder(
                     controller: _scrollController,
                     padding: const EdgeInsets.all(14),
-                    itemCount: c.terminalHistory.length,
+                    itemCount: totalEntries,
                     itemBuilder: (_, idx) {
-                      final entry = c.terminalHistory[idx];
-                      final ok = entry.exitCode == 0 && !entry.timedOut;
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 12),
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: ApothecaryColors.bgPanel,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(
-                            color: ok
-                                ? ApothecaryColors.borderHairline
-                                : ApothecaryColors.coral,
+                      if (idx < c.terminalHistory.length) {
+                        final entry = c.terminalHistory[idx];
+                        final ok = entry.exitCode == 0 && !entry.timedOut;
+                        return _CompletedTerminalCard(entry: entry, ok: ok);
+                      }
+
+                      final liveOffset = idx - c.terminalHistory.length;
+                      if (liveSession != null && liveOffset == 0) {
+                        return _LiveTerminalCard(
+                          session: liveSession,
+                          onQuickInput: (val) => _sendQuickControl(
+                            val,
+                            sessionId: liveSession.sessionId,
                           ),
+                          onStop: () => c.stopActiveTerminalSession(
+                            targetSessionId: liveSession.sessionId,
+                          ),
+                        );
+                      }
+
+                      final sharedIdx = liveOffset - (liveSession != null ? 1 : 0);
+                      final shared = sharedAiSessions[sharedIdx];
+                      return _SharedAiSessionCard(
+                        session: shared,
+                        onQuickInput: (val) => _sendQuickControl(
+                          val,
+                          sessionId: shared.sessionId,
                         ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: SelectableText(
-                                    '\$ ${entry.command}',
-                                    style: ApothecaryTheme.monoStyle(
-                                      fontSize: 12.5,
-                                      color: ApothecaryColors.amber,
-                                    ).copyWith(fontWeight: FontWeight.w700),
-                                  ),
-                                ),
-                                Text(
-                                  entry.timedOut
-                                      ? 'TIMEOUT'
-                                      : 'exit ${entry.exitCode} · ${entry.durationMs}ms',
-                                  style: ApothecaryTheme.monoStyle(
-                                    fontSize: 10.5,
-                                    color: ok
-                                        ? ApothecaryColors.emerald
-                                        : ApothecaryColors.coral,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            if (entry.stdout.trim().isNotEmpty) ...[
-                              const SizedBox(height: 8),
-                              SelectableText(
-                                entry.stdout.trimRight(),
-                                style: ApothecaryTheme.monoStyle(fontSize: 12),
-                              ),
-                            ],
-                            if (entry.stderr.trim().isNotEmpty) ...[
-                              const SizedBox(height: 6),
-                              SelectableText(
-                                entry.stderr.trimRight(),
-                                style: ApothecaryTheme.monoStyle(
-                                  fontSize: 12,
-                                  color: ApothecaryColors.coral,
-                                ),
-                              ),
-                            ],
-                          ],
+                        onStop: () => c.stopActiveTerminalSession(
+                          targetSessionId: shared.sessionId,
                         ),
                       );
                     },
                   ),
           ),
           Container(
-            height: 40,
+            height: 42,
             color: ApothecaryColors.bgPanel,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-              itemCount: _quickSymbols.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 6),
-              itemBuilder: (_, idx) {
-                final sym = _quickSymbols[idx];
-                return InkWell(
-                  onTap: () => _insertSymbol(sym),
-                  borderRadius: BorderRadius.circular(8),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: ApothecaryColors.bgElevated,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: ApothecaryColors.borderHairline,
+            child: hasInteractiveSession
+                ? ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    children: [
+                      _InteractiveChip(
+                        label: 'Sí (y)',
+                        color: ApothecaryColors.emerald,
+                        onTap: () => _sendQuickControl('y'),
                       ),
-                    ),
-                    child: Text(
-                      sym,
-                      style: ApothecaryTheme.monoStyle(
-                        fontSize: 12,
+                      const SizedBox(width: 6),
+                      _InteractiveChip(
+                        label: 'No (n)',
+                        color: ApothecaryColors.coral,
+                        onTap: () => _sendQuickControl('n'),
+                      ),
+                      const SizedBox(width: 6),
+                      _InteractiveChip(
+                        label: 'Enter',
+                        color: ApothecaryColors.amber,
+                        onTap: () => _sendQuickControl(''),
+                      ),
+                      const SizedBox(width: 6),
+                      _InteractiveChip(
+                        label: 'CTRL+C',
+                        color: ApothecaryColors.coral,
+                        onTap: () => _sendQuickControl('CTRL+C'),
+                      ),
+                      const SizedBox(width: 6),
+                      _InteractiveChip(
+                        label: 'CTRL+D',
                         color: ApothecaryColors.honey,
+                        onTap: () => _sendQuickControl('CTRL+D'),
                       ),
-                    ),
+                    ],
+                  )
+                : ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    itemCount: _shellQuickSymbols.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 6),
+                    itemBuilder: (_, idx) {
+                      final sym = _shellQuickSymbols[idx];
+                      return InkWell(
+                        onTap: () => _insertSymbol(sym),
+                        borderRadius: BorderRadius.circular(8),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: ApothecaryColors.bgElevated,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: ApothecaryColors.borderHairline,
+                            ),
+                          ),
+                          child: Text(
+                            sym,
+                            style: ApothecaryTheme.monoStyle(
+                              fontSize: 12,
+                              color: ApothecaryColors.honey,
+                            ),
+                          ),
+                        ),
+                      );
+                    },
                   ),
-                );
-              },
-            ),
           ),
           Container(
             padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
@@ -674,9 +757,11 @@ class _TerminalScreenState extends State<TerminalScreen> {
                     controller: _cmdController,
                     style: ApothecaryTheme.monoStyle(fontSize: 13),
                     textInputAction: TextInputAction.send,
-                    onSubmitted: (_) => _execute(),
-                    decoration: const InputDecoration(
-                      hintText: 'Comando Linux en /workspace...',
+                    onSubmitted: (_) => _submitBar(),
+                    decoration: InputDecoration(
+                      hintText: hasInteractiveSession
+                          ? 'Responder a la sesión activa (y, n, texto)...'
+                          : 'Comando Linux en /workspace...',
                     ),
                   ),
                 ),
@@ -687,16 +772,328 @@ class _TerminalScreenState extends State<TerminalScreen> {
                   child: ElevatedButton(
                     style: ElevatedButton.styleFrom(
                       padding: EdgeInsets.zero,
-                      backgroundColor: ApothecaryColors.emerald,
+                      backgroundColor: hasInteractiveSession
+                          ? ApothecaryColors.amber
+                          : ApothecaryColors.emerald,
                     ),
-                    onPressed: c.isTerminalRunning ? null : () => _execute(),
-                    child: const Icon(Icons.play_arrow_rounded),
+                    onPressed: () => _submitBar(),
+                    child: Icon(
+                      hasInteractiveSession
+                          ? Icons.send_rounded
+                          : Icons.play_arrow_rounded,
+                    ),
                   ),
                 ),
               ],
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _CompletedTerminalCard extends StatelessWidget {
+  final TerminalOutputEntry entry;
+  final bool ok;
+
+  const _CompletedTerminalCard({
+    required this.entry,
+    required this.ok,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: ApothecaryColors.bgPanel,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: ok ? ApothecaryColors.borderHairline : ApothecaryColors.coral,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: SelectableText(
+                  '\$ ${entry.command}',
+                  style: ApothecaryTheme.monoStyle(
+                    fontSize: 12.5,
+                    color: ApothecaryColors.amber,
+                  ).copyWith(fontWeight: FontWeight.w700),
+                ),
+              ),
+              Text(
+                entry.timedOut
+                    ? 'TIMEOUT'
+                    : 'exit ${entry.exitCode} · ${entry.durationMs}ms',
+                style: ApothecaryTheme.monoStyle(
+                  fontSize: 10.5,
+                  color: ok ? ApothecaryColors.emerald : ApothecaryColors.coral,
+                ),
+              ),
+            ],
+          ),
+          if (entry.stdout.trim().isNotEmpty) ...[
+            const SizedBox(height: 8),
+            SelectableText(
+              entry.stdout.trimRight(),
+              style: ApothecaryTheme.monoStyle(fontSize: 12),
+            ),
+          ],
+          if (entry.stderr.trim().isNotEmpty) ...[
+            const SizedBox(height: 6),
+            SelectableText(
+              entry.stderr.trimRight(),
+              style: ApothecaryTheme.monoStyle(
+                fontSize: 12,
+                color: ApothecaryColors.coral,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _LiveTerminalCard extends StatelessWidget {
+  final LiveTerminalSession session;
+  final ValueChanged<String> onQuickInput;
+  final VoidCallback onStop;
+
+  const _LiveTerminalCard({
+    required this.session,
+    required this.onQuickInput,
+    required this.onStop,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: ApothecaryColors.bgElevated,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: session.waitingForInput
+              ? ApothecaryColors.amber
+              : ApothecaryColors.emerald,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const SizedBox(
+                width: 12,
+                height: 12,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: ApothecaryColors.emerald,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: SelectableText(
+                  '\$ ${session.command}',
+                  style: ApothecaryTheme.monoStyle(
+                    fontSize: 12.5,
+                    color: ApothecaryColors.amber,
+                  ).copyWith(fontWeight: FontWeight.w700),
+                ),
+              ),
+              TextButton(
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(0, 30),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                onPressed: onStop,
+                child: const Text(
+                  'Detener',
+                  style: TextStyle(color: ApothecaryColors.coral, fontSize: 11.5),
+                ),
+              ),
+            ],
+          ),
+          if (session.waitingForInput) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Esperando entrada interactiva (y/n o texto)...',
+              style: ApothecaryTheme.monoStyle(
+                fontSize: 11,
+                color: ApothecaryColors.amber,
+              ).copyWith(fontWeight: FontWeight.w700),
+            ),
+          ],
+          const SizedBox(height: 8),
+          SelectableText(
+            session.output.trim().isEmpty
+                ? 'Iniciando proceso en Alpine Linux...'
+                : session.output.trimRight(),
+            style: ApothecaryTheme.monoStyle(fontSize: 12),
+          ),
+          if (session.waitingForInput && session.sessionId.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    minimumSize: const Size(0, 34),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    backgroundColor: ApothecaryColors.emerald,
+                  ),
+                  onPressed: () => onQuickInput('y'),
+                  child: const Text('Sí (y)'),
+                ),
+                OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 34),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    foregroundColor: ApothecaryColors.coral,
+                    side: const BorderSide(color: ApothecaryColors.coral),
+                  ),
+                  onPressed: () => onQuickInput('n'),
+                  child: const Text('No (n)'),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _SharedAiSessionCard extends StatelessWidget {
+  final TerminalSessionStatus session;
+  final ValueChanged<String> onQuickInput;
+  final VoidCallback onStop;
+
+  const _SharedAiSessionCard({
+    required this.session,
+    required this.onQuickInput,
+    required this.onStop,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: ApothecaryColors.bgElevated,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: ApothecaryColors.honey),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.smart_toy_rounded,
+                size: 16,
+                color: ApothecaryColors.honey,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Sesión compartida AI: ${session.command}',
+                  style: ApothecaryTheme.monoStyle(
+                    fontSize: 12,
+                    color: ApothecaryColors.honey,
+                  ).copyWith(fontWeight: FontWeight.w700),
+                ),
+              ),
+              TextButton(
+                onPressed: onStop,
+                child: const Text(
+                  'Ctrl+C',
+                  style: TextStyle(color: ApothecaryColors.coral, fontSize: 11.5),
+                ),
+              ),
+            ],
+          ),
+          if (session.outputTail.trim().isNotEmpty) ...[
+            const SizedBox(height: 6),
+            SelectableText(
+              session.outputTail.trimRight(),
+              style: ApothecaryTheme.monoStyle(fontSize: 12),
+            ),
+          ],
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  minimumSize: const Size(0, 34),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  backgroundColor: ApothecaryColors.emerald,
+                ),
+                onPressed: () => onQuickInput('y'),
+                child: const Text('Sí (y)'),
+              ),
+              OutlinedButton(
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 34),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  foregroundColor: ApothecaryColors.coral,
+                  side: const BorderSide(color: ApothecaryColors.coral),
+                ),
+                onPressed: () => onQuickInput('n'),
+                child: const Text('No (n)'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _InteractiveChip extends StatelessWidget {
+  final String label;
+  final Color color;
+  final VoidCallback onTap;
+
+  const _InteractiveChip({
+    required this.label,
+    required this.color,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: ApothecaryColors.bgElevated,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: color),
+        ),
+        child: Text(
+          label,
+          style: ApothecaryTheme.monoStyle(
+            fontSize: 12,
+            color: color,
+          ).copyWith(fontWeight: FontWeight.w700),
+        ),
       ),
     );
   }

@@ -1,15 +1,18 @@
-// Pantalla 2 `EditorScreen`: Editor de código móvil con pestañas horizontales,
-// numeración de líneas sincronizada, coloreado de sintaxis impulsado por Rust,
-// barra de símbolos táctiles sobre el teclado y acceso por popups al explorador y diagnósticos.
+// Pantalla 2 `EditorScreen`: Editor de código móvil impulsado por `re_editor` y `re_highlight`.
+// Ofrece pestañas horizontales, numeración de líneas profesional, plegado de bloques (code folding),
+// coloreado de sintaxis *Apothecary Forge* sin bloquear el hilo UI, deshacer/rehacer,
+// buscador con reemplazo (incluyendo Regex y Aa), diagnósticos Rust y barra táctil de símbolos.
 
 import 'package:material_ui/material_ui.dart';
+import 'package:re_editor/re_editor.dart';
+
 import '../models/ide_models.dart';
 import '../services/ide_controller.dart';
+import '../theme/apothecary_code_theme.dart';
 import '../theme/apothecary_theme.dart';
 import '../widgets/file_explorer_sheet.dart';
 import '../widgets/quick_symbol_bar.dart';
 import '../widgets/snapshot_sheet.dart';
-import '../widgets/syntax_code_controller.dart';
 
 class EditorScreen extends StatefulWidget {
   final IdeController controller;
@@ -21,24 +24,55 @@ class EditorScreen extends StatefulWidget {
 }
 
 class _EditorScreenState extends State<EditorScreen> {
-  late final SyntaxCodeController _codeController;
-  final ScrollController _editorScroll = ScrollController();
+  late CodeLineEditingController _codeController;
+  late CodeFindController _findController;
   String? _boundTabPath;
+  int _boundTabSize = 2;
+  bool _isApplyingProgrammaticSync = false;
 
   @override
   void initState() {
     super.initState();
-    _codeController = SyntaxCodeController();
+    _boundTabSize = widget.controller.editorPrefs.tabSize;
+    _initEditorControllers();
     _syncFromActiveTab();
     widget.controller.addListener(_onControllerChanged);
+  }
+
+  void _initEditorControllers() {
+    _codeController = CodeLineEditingController.fromText(
+      '',
+      CodeLineOptions(indentSize: _boundTabSize),
+    );
+    _codeController.addListener(_onCodeControllerChanged);
+    _findController = CodeFindController(_codeController);
+    _findController.addListener(_onFindChanged);
+  }
+
+  void _disposeEditorControllers() {
+    _findController.removeListener(_onFindChanged);
+    _findController.dispose();
+    _codeController.removeListener(_onCodeControllerChanged);
+    _codeController.dispose();
   }
 
   @override
   void dispose() {
     widget.controller.removeListener(_onControllerChanged);
-    _codeController.dispose();
-    _editorScroll.dispose();
+    _disposeEditorControllers();
     super.dispose();
+  }
+
+  void _onCodeControllerChanged() {
+    if (mounted) {
+      setState(() {});
+    }
+  }
+
+  void _onFindChanged() {
+    if (mounted) {
+      setState(() {});
+    }
   }
 
   void _onControllerChanged() {
@@ -48,38 +82,43 @@ class _EditorScreenState extends State<EditorScreen> {
   void _syncFromActiveTab() {
     final tab = widget.controller.activeTab;
     final prefs = widget.controller.editorPrefs;
-    _codeController.editorFontSize = prefs.fontSize;
+
+    if (prefs.tabSize != _boundTabSize) {
+      final currentText = _codeController.text;
+      _boundTabSize = prefs.tabSize;
+      _disposeEditorControllers();
+      _initEditorControllers();
+      _isApplyingProgrammaticSync = true;
+      _codeController.text = tab?.content ?? currentText;
+      _isApplyingProgrammaticSync = false;
+    }
 
     if (tab == null) {
       if (_boundTabPath != null) {
         _boundTabPath = null;
+        _isApplyingProgrammaticSync = true;
         _codeController.text = '';
+        _isApplyingProgrammaticSync = false;
       }
       return;
     }
 
-    _codeController.language = tab.language;
     if (_boundTabPath != tab.relativePath || _codeController.text != tab.content) {
-      final prevSelection = _codeController.selection;
       _boundTabPath = tab.relativePath;
+      _isApplyingProgrammaticSync = true;
       _codeController.text = tab.content;
-      if (prevSelection.isValid && prevSelection.end <= tab.content.length) {
-        _codeController.selection = prevSelection;
-      }
+      _isApplyingProgrammaticSync = false;
     }
   }
 
   void _insertTextAtCursor(String snippet) {
-    final text = _codeController.text;
-    final sel = _codeController.selection;
-    final start = sel.isValid ? sel.start : text.length;
-    final end = sel.isValid ? sel.end : text.length;
-    final updated = text.replaceRange(start, end, snippet);
-    _codeController.value = TextEditingValue(
-      text: updated,
-      selection: TextSelection.collapsed(offset: start + snippet.length),
-    );
-    widget.controller.updateActiveTabContent(updated);
+    _codeController.replaceSelection(snippet);
+    widget.controller.updateActiveTabContent(_codeController.text);
+  }
+
+  void _applyIndent() {
+    _codeController.applyIndent();
+    widget.controller.updateActiveTabContent(_codeController.text);
   }
 
   void _showDiagnosticsModal() {
@@ -146,6 +185,7 @@ class _EditorScreenState extends State<EditorScreen> {
     final c = widget.controller;
     final tab = c.activeTab;
     final diagCount = c.currentDiagnostics.length;
+    final baseMono = ApothecaryTheme.monoStyle(fontSize: c.editorPrefs.fontSize);
 
     return Scaffold(
       appBar: AppBar(
@@ -242,7 +282,7 @@ class _EditorScreenState extends State<EditorScreen> {
             )
           : Column(
               children: [
-                // Tira horizontal de pestañas abiertas
+                // Tira horizontal de pestañas + controles rápidos de edición
                 Container(
                   height: 44,
                   color: ApothecaryColors.bgPanel,
@@ -313,8 +353,67 @@ class _EditorScreenState extends State<EditorScreen> {
                           },
                         ),
                       ),
+                      if (tab != null) ...[
+                        IconButton(
+                          tooltip: 'Deshacer',
+                          constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                          padding: EdgeInsets.zero,
+                          onPressed: _codeController.canUndo
+                              ? () {
+                                  _codeController.undo();
+                                  c.updateActiveTabContent(_codeController.text);
+                                }
+                              : null,
+                          icon: Icon(
+                            Icons.undo_rounded,
+                            size: 19,
+                            color: _codeController.canUndo
+                                ? ApothecaryColors.textPrimary
+                                : ApothecaryColors.textMuted,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Rehacer',
+                          constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                          padding: EdgeInsets.zero,
+                          onPressed: _codeController.canRedo
+                              ? () {
+                                  _codeController.redo();
+                                  c.updateActiveTabContent(_codeController.text);
+                                }
+                              : null,
+                          icon: Icon(
+                            Icons.redo_rounded,
+                            size: 19,
+                            color: _codeController.canRedo
+                                ? ApothecaryColors.textPrimary
+                                : ApothecaryColors.textMuted,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Buscar y reemplazar',
+                          constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                          padding: EdgeInsets.zero,
+                          onPressed: () {
+                            if (_findController.value == null) {
+                              _findController.findMode();
+                            } else {
+                              _findController.close();
+                            }
+                          },
+                          icon: Icon(
+                            Icons.search_rounded,
+                            size: 19,
+                            color: _findController.value != null
+                                ? ApothecaryColors.amber
+                                : ApothecaryColors.textSecondary,
+                          ),
+                        ),
+                      ],
                       IconButton(
                         tooltip: 'Abrir o crear archivo',
+                        constraints: const BoxConstraints(minWidth: 38, minHeight: 38),
+                        padding: EdgeInsets.zero,
                         onPressed: () => FileExplorerSheet.show(context, c),
                         icon: const Icon(
                           Icons.add_rounded,
@@ -347,20 +446,91 @@ class _EditorScreenState extends State<EditorScreen> {
                             ],
                           ),
                         )
-                      : _LineNumberedEditor(
+                      : CodeEditor(
+                          key: ValueKey('editor_${tab.relativePath}'),
                           controller: _codeController,
-                          scrollController: _editorScroll,
-                          fontSize: c.editorPrefs.fontSize,
+                          findController: _findController,
                           wordWrap: c.editorPrefs.wordWrap,
-                          onChanged: c.updateActiveTabContent,
+                          autocompleteSymbols: true,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 12,
+                          ),
+                          onChanged: (_) {
+                            if (_isApplyingProgrammaticSync) return;
+                            c.updateActiveTabContent(_codeController.text);
+                          },
+                          style: CodeEditorStyle(
+                            fontSize: c.editorPrefs.fontSize,
+                            fontFamily: baseMono.fontFamily,
+                            fontFamilyFallback: baseMono.fontFamilyFallback,
+                            fontHeight: 1.55,
+                            textColor: ApothecaryColors.textPrimary,
+                            backgroundColor: ApothecaryColors.bgCanvas,
+                            selectionColor:
+                                ApothecaryColors.amber.withValues(alpha: 0.28),
+                            highlightColor:
+                                ApothecaryColors.emerald.withValues(alpha: 0.24),
+                            cursorColor: ApothecaryColors.amber,
+                            cursorLineColor: ApothecaryColors.bgPanel,
+                            chunkIndicatorColor: ApothecaryColors.textMuted,
+                            codeTheme:
+                                ApothecaryCodeTheme.themeForLanguage(tab.language),
+                          ),
+                          leadingDivider: Container(
+                            width: 1,
+                            color: ApothecaryColors.borderHairline,
+                          ),
+                          indicatorBuilder: (
+                            context,
+                            editingController,
+                            chunkController,
+                            notifier,
+                          ) {
+                            return Container(
+                              color: ApothecaryColors.bgPanel,
+                              padding: const EdgeInsets.only(left: 6, right: 4),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  DefaultCodeLineNumber(
+                                    controller: editingController,
+                                    notifier: notifier,
+                                    minNumberCount: 3,
+                                    textStyle: baseMono.copyWith(
+                                      fontSize: c.editorPrefs.fontSize * 0.88,
+                                      color: ApothecaryColors.textMuted,
+                                    ),
+                                    focusedTextStyle: baseMono.copyWith(
+                                      fontSize: c.editorPrefs.fontSize * 0.88,
+                                      color: ApothecaryColors.amber,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  DefaultCodeChunkIndicator(
+                                    width: 18,
+                                    controller: chunkController,
+                                    notifier: notifier,
+                                    painter: DefaultCodeChunkIndicatorPainter(
+                                      color: ApothecaryColors.textMuted,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                          findBuilder: (context, findCtrl, readOnly) {
+                            return _ApothecaryCodeFindBar(
+                              controller: findCtrl,
+                              readOnly: readOnly,
+                            );
+                          },
                         ),
                 ),
                 if (tab != null)
                   QuickSymbolBar(
                     onInsert: _insertTextAtCursor,
-                    onIndent: () => _insertTextAtCursor(
-                      ' ' * c.editorPrefs.tabSize,
-                    ),
+                    onIndent: _applyIndent,
                   ),
               ],
             ),
@@ -368,72 +538,186 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 }
 
-class _LineNumberedEditor extends StatelessWidget {
-  final SyntaxCodeController controller;
-  final ScrollController scrollController;
-  final double fontSize;
-  final bool wordWrap;
-  final ValueChanged<String> onChanged;
+class _ApothecaryCodeFindBar extends StatelessWidget
+    implements PreferredSizeWidget {
+  final CodeFindController controller;
+  final bool readOnly;
 
-  const _LineNumberedEditor({
+  const _ApothecaryCodeFindBar({
     required this.controller,
-    required this.scrollController,
-    required this.fontSize,
-    required this.wordWrap,
-    required this.onChanged,
+    required this.readOnly,
   });
 
   @override
+  Size get preferredSize {
+    final value = controller.value;
+    if (value == null) return Size.zero;
+    return Size.fromHeight(value.replaceMode && !readOnly ? 104 : 54);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<TextEditingValue>(
+    return ValueListenableBuilder<CodeFindValue?>(
       valueListenable: controller,
       builder: (context, value, _) {
-        final lineCount = '\n'.allMatches(value.text).length + 1;
-        final gutterText = List.generate(lineCount, (i) => '${i + 1}').join('\n');
+        if (value == null) {
+          return const SizedBox.shrink();
+        }
+        final result = value.result;
+        final matchCountText = (result == null || result.matches.isEmpty)
+            ? '0/0'
+            : '${result.index + 1}/${result.matches.length}';
 
-        return SingleChildScrollView(
-          controller: scrollController,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        return Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: const BoxDecoration(
+            color: ApothecaryColors.bgPanel,
+            border: Border(
+              bottom: BorderSide(color: ApothecaryColors.borderHairline),
+            ),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Container(
-                width: 46,
-                padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 6),
-                color: ApothecaryColors.bgPanel,
-                child: Text(
-                  gutterText,
-                  textAlign: TextAlign.right,
-                  style: ApothecaryTheme.monoStyle(
-                    fontSize: fontSize,
-                    color: ApothecaryColors.textMuted,
-                  ),
-                ),
-              ),
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 14,
-                  ),
-                  child: TextField(
-                    controller: controller,
-                    onChanged: onChanged,
-                    maxLines: null,
-                    keyboardType: TextInputType.multiline,
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    style: ApothecaryTheme.monoStyle(fontSize: fontSize),
-                    decoration: const InputDecoration(
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      filled: false,
-                      isDense: true,
-                      contentPadding: EdgeInsets.zero,
+              Row(
+                children: [
+                  Expanded(
+                    child: SizedBox(
+                      height: 38,
+                      child: TextField(
+                        controller: controller.findInputController,
+                        style: ApothecaryTheme.monoStyle(fontSize: 12.5),
+                        decoration: const InputDecoration(
+                          hintText: 'Buscar en el archivo...',
+                          contentPadding: EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
-                ),
+                  const SizedBox(width: 6),
+                  Text(
+                    matchCountText,
+                    style: ApothecaryTheme.monoStyle(
+                      fontSize: 11,
+                      color: ApothecaryColors.textSecondary,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Mayúsculas/minúsculas',
+                    constraints: const BoxConstraints(minWidth: 30, minHeight: 34),
+                    padding: EdgeInsets.zero,
+                    onPressed: controller.toggleCaseSensitive,
+                    icon: Text(
+                      'Aa',
+                      style: ApothecaryTheme.monoStyle(
+                        fontSize: 12,
+                        color: value.option.caseSensitive
+                            ? ApothecaryColors.amber
+                            : ApothecaryColors.textMuted,
+                      ).copyWith(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Expresión regular',
+                    constraints: const BoxConstraints(minWidth: 30, minHeight: 34),
+                    padding: EdgeInsets.zero,
+                    onPressed: controller.toggleRegex,
+                    icon: Text(
+                      '.*',
+                      style: ApothecaryTheme.monoStyle(
+                        fontSize: 12,
+                        color: value.option.regex
+                            ? ApothecaryColors.amber
+                            : ApothecaryColors.textMuted,
+                      ).copyWith(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Anterior',
+                    constraints: const BoxConstraints(minWidth: 30, minHeight: 34),
+                    padding: EdgeInsets.zero,
+                    onPressed: controller.previousMatch,
+                    icon: const Icon(Icons.keyboard_arrow_up_rounded, size: 20),
+                  ),
+                  IconButton(
+                    tooltip: 'Siguiente',
+                    constraints: const BoxConstraints(minWidth: 30, minHeight: 34),
+                    padding: EdgeInsets.zero,
+                    onPressed: controller.nextMatch,
+                    icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 20),
+                  ),
+                  if (!readOnly)
+                    IconButton(
+                      tooltip: 'Mostrar/ocultar reemplazo',
+                      constraints: const BoxConstraints(minWidth: 30, minHeight: 34),
+                      padding: EdgeInsets.zero,
+                      onPressed: value.replaceMode
+                          ? controller.findMode
+                          : controller.replaceMode,
+                      icon: Icon(
+                        Icons.find_replace_rounded,
+                        size: 18,
+                        color: value.replaceMode
+                            ? ApothecaryColors.emerald
+                            : ApothecaryColors.textSecondary,
+                      ),
+                    ),
+                  IconButton(
+                    tooltip: 'Cerrar buscador',
+                    constraints: const BoxConstraints(minWidth: 30, minHeight: 34),
+                    padding: EdgeInsets.zero,
+                    onPressed: controller.close,
+                    icon: const Icon(Icons.close_rounded, size: 18),
+                  ),
+                ],
               ),
+              if (value.replaceMode && !readOnly) ...[
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: SizedBox(
+                        height: 38,
+                        child: TextField(
+                          controller: controller.replaceInputController,
+                          style: ApothecaryTheme.monoStyle(fontSize: 12.5),
+                          decoration: const InputDecoration(
+                            hintText: 'Reemplazar por...',
+                            contentPadding: EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 36),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        foregroundColor: ApothecaryColors.amber,
+                        side: const BorderSide(color: ApothecaryColors.amber),
+                      ),
+                      onPressed: controller.replaceMatch,
+                      child: const Text('Uno', style: TextStyle(fontSize: 12)),
+                    ),
+                    const SizedBox(width: 6),
+                    ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        minimumSize: const Size(0, 36),
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                        backgroundColor: ApothecaryColors.emerald,
+                      ),
+                      onPressed: controller.replaceAllMatches,
+                      child: const Text('Todos', style: TextStyle(fontSize: 12)),
+                    ),
+                  ],
+                ),
+              ],
             ],
           ),
         );

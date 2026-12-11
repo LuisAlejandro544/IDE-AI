@@ -123,7 +123,7 @@ pub fn edit_file_exact_lines(
 
     let clean_rel = sanitize_relative_path(relative_path)?;
     let existing = read_file(project_dir, relative_path)?;
-    let had_trailing_newline = existing.ends_with('\n');
+    let _had_trailing_newline = existing.ends_with('\n');
     let mut lines: Vec<String> = existing.lines().map(|l| l.to_string()).collect();
     let total = lines.len();
 

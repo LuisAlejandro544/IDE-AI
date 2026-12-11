@@ -20,13 +20,13 @@ La lógica crítica del IDE reside en Rust y se expone mediante `flutter_rust_br
    - Lectura con numeración y rangos (`read_file_with_lines`), edición exacta por rango de líneas (`edit_file_exact_lines`) y **Cápsula del Tiempo** en `.ambercode_snapshots/` con restauración atómica.
 3. **Entorno Linux Real (`linux_env.rs`)**:
    - Descomprime `alpine-minirootfs` en `filesDir/linux_rootfs` con `flate2` + `tar` puros en Rust, configura `/etc/resolv.conf` y `/etc/apk/repositories`.
-   - Ejecuta comandos y servidores dev en segundo plano vía `libproot.so` montando el proyecto en `/workspace`, con límite de salida (64 KB por flujo) y *timeout* configurable.
-4. **Análisis y Coloreado (`analyzer.rs`)**:
-   - Tokeniza código fuente devolviendo rangos UTF-16 exactos para `TextSpan` mediante llamadas síncronas (`#[frb(sync)]`).
+   - Ejecuta comandos y sesiones interactivas bidireccionales (`Stdio::piped()`, streaming en vivo, `y/n`, `stdin`, `CTRL+C`/`CTRL+D`) compartidas entre usuario y AI vía `libproot.so` montando el proyecto en `/workspace`, además de servidores dev en segundo plano.
+4. **Editor Profesional y Diagnósticos (`re_editor` + `analyzer.rs`)**:
+   - La interfaz de edición usa `re_editor` + `re_highlight` (MIT) con tema *Apothecary Forge* (`apothecary_code_theme.dart`), *code folding*, deshacer/rehacer y buscar/reemplazar, apoyado por diagnósticos estructurales síncronos en Rust (`#[frb(sync)]`).
 5. **Servidor de Vista Previa (`preview_server.rs`)**:
    - Levanta un servidor HTTP asíncrono con `tokio` en `127.0.0.1:<puerto_efímero>` con `Cache-Control: no-store` e inyección de `window.AmberConsole`.
-6. **Agente AI (`ai_agent.rs`)**:
-   - Realiza peticiones HTTPS con `reqwest` + `rustls` (`ring`) implementando un bucle multi-paso pausable de hasta 10 rondas con 8 herramientas reales para Gemini REST y OpenAI-compatible.
+6. **Agente AI en Streaming (`ai_agent.rs`)**:
+   - Realiza peticiones HTTPS con `reqwest` + `rustls` (`ring`) transmitiendo SSE en tiempo real (`:streamGenerateContent?alt=sse` y `stream: true`) con un bucle multi-paso pausable de hasta 10 rondas y 10 herramientas reales para Gemini REST, **NVIDIA NIM** (`minimaxai/minimax-m3.1-flash`) y endpoints OpenAI-compatible; permite ajustar el nivel de razonamiento (`Off`, `Low`, `Medium`, `High`, `Max`) desde AI Studio y transmite el pensamiento (`ReasoningDelta` / `reasoning_text`) hacia una **pastilla colapsable** en cada respuesta.
 7. **Escudo Antimalware (`security_shield.rs`)**:
    - Integra Firewall de comandos, `--ignore-scripts` en cuarentena (`.ambercode_quarantine/`), consulta por lotes a **OSV.dev (`OpenSSF Malicious Packages`)** y escáner local **`yara-x`** (`64-bit`) / `aho-corasick` + `regex` (`32-bit`) sobre código fuente y paquetes `.whl`/`.tar.gz`.
 

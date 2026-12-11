@@ -31,27 +31,27 @@ Este archivo describe la organización modular de todo el repositorio. La aplica
 │   │       ├── frb_generated.rs           # Archivo puente regenerado por flutter_rust_bridge_codegen
 │   │       ├── workspace.rs               # Gestión de proyectos, plantillas y CRUD seguro de archivos
 │   │       ├── snapshots.rs               # Lectura/edición exacta por líneas y Cápsula del Tiempo
-│   │       ├── linux_env.rs               # Extracción Alpine, ejecución PRoot y servidores dev en Linux
+│   │       ├── linux_env.rs               # Extracción Alpine, terminal interactiva PRoot y servidores dev
 │   │       ├── security_shield.rs         # Escudo antimalware: OSV.dev + yara-x + Cuarentena + Firewall
-│   │       ├── analyzer.rs                # Tokenizador de sintaxis (HTML/CSS/JS/JSON) y diagnósticos
+│   │       ├── analyzer.rs                # Tokenizador de sintaxis y diagnósticos estructurales
 │   │       ├── preview_server.rs          # Servidor HTTP local en Tokio + inyección de consola JS
-│   │       ├── ai_agent.rs                # Agente AI multi-paso con 8 herramientas y flujo pausable
+│   │       ├── ai_agent.rs                # Agente AI SSE (Gemini, NVIDIA NIM/M3.1 Flash, OpenAI) con 10 herramientas y flujo de razonamiento
 │   │       └── api/
 │   │           ├── mod.rs                 # Exporta la API pública hacia Flutter
-│   │           ├── models.rs              # DTOs y enums compartidos entre Rust y Dart
-│   │           └── ide_api.rs             # Funciones FFI expuestas por flutter_rust_bridge
+│   │           ├── models.rs              # DTOs, streams y enums compartidos entre Rust y Dart
+│   │           └── ide_api.rs             # Funciones y streams FFI expuestos por flutter_rust_bridge
 │   │
 │   ├── lib/                               # Interfaz móvil modular en Flutter + Dart
 │   │   ├── main.dart                      # Inicializa RustLib (`librust_lib_ambercode.so`) y arranca la app
 │   │   ├── theme/
-│   │   │   └── apothecary_theme.dart      # Paleta cálida Apothecary Forge (sin azules ni morados)
+│   │   │   ├── apothecary_theme.dart      # Paleta cálida Apothecary Forge (sin azules ni morados)
+│   │   │   └── apothecary_code_theme.dart # Tema Apothecary Forge y lenguajes para re_editor/re_highlight
 │   │   ├── models/
-│   │   │   └── ide_models.dart            # Modelos UI (pestañas, terminal, ajustes AI, consola, chat)
+│   │   │   └── ide_models.dart            # Modelos UI (pestañas, terminal en vivo, ajustes AI, consola, chat)
 │   │   ├── services/
 │   │   │   ├── settings_service.dart      # Bóveda cifrada con flutter_secure_storage para API Keys
-│   │   │   └── ide_controller.dart        # Controlador global, MethodChannel Android, FFI, Linux y ZIP
+│   │   │   └── ide_controller.dart        # Controlador global, MethodChannel Android, streams FFI y ZIP
 │   │   ├── widgets/
-│   │   │   ├── syntax_code_controller.dart# TextEditingController con resaltado vía Rust FFI
 │   │   │   ├── quick_symbol_bar.dart      # Barra táctil de símbolos de programación sobre el teclado
 │   │   │   ├── file_explorer_sheet.dart   # Modal explorador de archivos y carpetas del proyecto
 │   │   │   ├── new_project_modal.dart     # Diálogo selector de plantillas web
@@ -60,11 +60,11 @@ Este archivo describe la organización modular de todo el repositorio. La aplica
 │   │   └── screens/
 │   │       ├── home_shell.dart            # Hub (Proyectos/Ajustes) y Proyecto (Editor/AI/Linux/Preview)
 │   │       ├── projects_screen.dart       # Pantalla 1: Hub de proyectos y exportación ZIP
-│   │       ├── editor_screen.dart         # Pantalla 2: Editor de código con pestañas y diagnósticos
-│   │       ├── ai_studio_screen.dart      # Pantalla 3: Agente AI con trazas de herramientas y snapshots
-│   │       ├── terminal_screen.dart       # Pantalla 4: Terminal Alpine Linux, paquetes apk y servidores
+│   │       ├── editor_screen.dart         # Pantalla 2: Editor `re_editor` con folding, undo/redo y buscar
+│   │       ├── ai_studio_screen.dart      # Pantalla 3: Agente AI SSE, herramientas en vivo, selector y pastilla colapsable de razonamiento y y/n
+│   │       ├── terminal_screen.dart       # Pantalla 4: Terminal Alpine interactiva (usuario + AI) y servidores
 │   │       ├── preview_screen.dart        # Pantalla 5: WebView en vivo (Rust o servidor Linux) + consola
-│   │       └── settings_screen.dart       # Pantalla 6: Configuración de API Key personal y editor
+│   │       └── settings_screen.dart       # Pantalla 6: Bóveda de API Key (Gemini, NVIDIA NIM, OpenAI) y editor
 │   │
 │   ├── android/                           # Configuración Android Gradle + NDK (32 y 64 bits)
 │   │   ├── build.gradle.kts               # Configuración raíz de Gradle
