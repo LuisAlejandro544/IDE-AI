@@ -387,7 +387,7 @@ fn starter_files_for_template(
     match template {
         WebTemplateKind::BlankWeb => (
             format!(
-                r#"<!DOCTYPE html>
+                r##"<!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
@@ -403,9 +403,9 @@ fn starter_files_for_template(
   <script src="app.js"></script>
 </body>
 </html>
-"#
+"##
             ),
-            r#"* {
+            r##"* {
   box-sizing: border-box;
   margin: 0;
   padding: 0;
@@ -433,15 +433,15 @@ h1 {
   color: #f5a623;
   margin-bottom: 12px;
 }
-"#
+"##
             .to_string(),
-            r#"console.log("Proyecto en blanco listo.");
-"#
+            r##"console.log("Proyecto en blanco listo.");
+"##
             .to_string(),
         ),
         WebTemplateKind::LandingPage => (
             format!(
-                r#"<!DOCTYPE html>
+                r##"<!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
@@ -468,9 +468,9 @@ h1 {
   <script src="app.js"></script>
 </body>
 </html>
-"#
+"##
             ),
-            r#":root {
+            r##":root {
   --bg: #121614;
   --surface: #181e1a;
   --text: #f4f1ea;
@@ -542,9 +542,9 @@ button {
   color: var(--coral);
   font-weight: 600;
 }
-"#
+"##
             .to_string(),
-            r#"const statusMsg = document.getElementById("statusMsg");
+            r##"const statusMsg = document.getElementById("statusMsg");
 let clicks = 0;
 
 function triggerAction(source) {
@@ -555,12 +555,12 @@ function triggerAction(source) {
 
 document.getElementById("ctaBtn").addEventListener("click", () => triggerAction("Cabecera"));
 document.getElementById("demoBtn").addEventListener("click", () => triggerAction("Botón Esmeralda"));
-"#
+"##
             .to_string(),
         ),
         WebTemplateKind::InteractiveApp => (
             format!(
-                r#"<!DOCTYPE html>
+                r##"<!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
@@ -585,9 +585,9 @@ document.getElementById("demoBtn").addEventListener("click", () => triggerAction
   <script src="app.js"></script>
 </body>
 </html>
-"#
+"##
             ),
-            r#"* { box-sizing: border-box; margin: 0; padding: 0; }
+            r##"* { box-sizing: border-box; margin: 0; padding: 0; }
 
 body {
   font-family: system-ui, -apple-system, sans-serif;
@@ -677,9 +677,9 @@ body {
   padding: 6px 10px;
   font-weight: 700;
 }
-"#
+"##
             .to_string(),
-            r#"const form = document.getElementById("taskForm");
+            r##"const form = document.getElementById("taskForm");
 const input = document.getElementById("taskInput");
 const list = document.getElementById("taskList");
 const counter = document.getElementById("counterBadge");
@@ -726,12 +726,12 @@ form.addEventListener("submit", (e) => {
 });
 
 render();
-"#
+"##
             .to_string(),
         ),
         WebTemplateKind::CanvasArcade => (
             format!(
-                r#"<!DOCTYPE html>
+                r##"<!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="UTF-8" />
@@ -751,9 +751,9 @@ render();
   <script src="app.js"></script>
 </body>
 </html>
-"#
+"##
             ),
-            r#"* { box-sizing: border-box; margin: 0; padding: 0; }
+            r##"* { box-sizing: border-box; margin: 0; padding: 0; }
 
 body {
   background: #121614;
@@ -790,9 +790,9 @@ canvas {
   font-size: 0.85rem;
   color: #b8c4bc;
 }
-"#
+"##
             .to_string(),
-            r#"const canvas = document.getElementById("game");
+            r##"const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
 const scoreEl = document.getElementById("score");
 
@@ -834,7 +834,7 @@ function loop() {
 }
 
 loop();
-"#
+"##
             .to_string(),
         ),
     }

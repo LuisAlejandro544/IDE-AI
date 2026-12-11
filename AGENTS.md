@@ -1,0 +1,45 @@
+# Guía para Agentes de Desarrollo (`AGENTS.md`)
+
+Instrucciones operativas obligatorias para cualquier agente o desarrollador asistido por AI que modifique este repositorio.
+
+---
+
+## 1. Principios de Arquitectura
+
+1. **Respetar la separación modular**:
+   - Toda la lógica pesada (archivos, parseo de sintaxis, servidor HTTP, llamadas a API AI) debe residir en `mobile_app/rust/src/`.
+   - La capa `mobile_app/lib/` debe mantenerse enfocada en UI, estado ligero (`IdeController`) e interacción táctil.
+   - No reemplazar funciones implementadas en Rust por fallbacks en Dart o Kotlin.
+2. **Mantener pantallas independientes**:
+   - No amontonar editor, explorador, chat AI, consola y vista previa en una sola vista.
+   - Usar las 5 pantallas dedicadas (`ProjectsScreen`, `EditorScreen`, `AiStudioScreen`, `PreviewScreen`, `SettingsScreen`) y recurrir a popups/bottom sheets solo para subflujos puntuales (ej. `FileExplorerSheet`, `NewProjectModal`).
+3. **No alterar el diseño sin solicitud expresa**:
+   - Conservar la paleta cálida (*Apothecary Forge*: carbón `#121614`, ámbar `#F5A623`, esmeralda `#2ECC71`, coral `#FF6B5B`).
+   - Prohibido introducir azules, morados o tonos lavados/apagados.
+
+---
+
+## 2. Reglas para Rust y Puente FFI (`flutter_rust_bridge`)
+
+- Definir todos los tipos compartidos (structs y enums públicos) dentro de `mobile_app/rust/src/api/models.rs` y las funciones públicas en `mobile_app/rust/src/api/ide_api.rs`.
+- Evitar `u64`/`i64` en structs que Flutter construya con literales enteros simples; preferir `u32` para mantener compatibilidad directa con `int` de Dart.
+- No añadir crates que requieran compilación C compleja con OpenSSL o CMake para Android; mantener `reqwest` con `rustls` (`ring`).
+- Al ejecutar pruebas unitarias de Rust, usar `cargo check` y `cargo clean` en directorio temporal aislado (como en `mobile_app/scripts/rust_unit_tests.sh`) para no corromper la caché NDK de `rust/target`.
+
+---
+
+## 3. Reglas para Android, Scripts y CI/CD
+
+- Cualquier cambio en Android debe preservar soporte simultáneo para **32 bits** (`armeabi-v7a`, `x86`) y **64 bits** (`arm64-v8a`, `x86_64`).
+- `android/app/build.gradle.kts` debe mantener la tarea `buildRustNdk` vinculada a `preBuild`.
+- El usuario compila desde GitHub Actions sin PC: cualquier nuevo paso de build debe quedar automatizado dentro de `mobile_app/scripts/*.sh` y `.github/workflows/build_android_apk.yml`, conservando las cachés de Flutter, Rust y Gradle.
+
+---
+
+## 4. Calidad, Licencias y Seguridad
+
+- **Documentación en código**: Cada archivo nuevo o modificado debe incluir un encabezado claro explicando qué hace su lógica.
+- **Licencias**: Prohibido agregar librerías con licencias copyleft (`GPL`, `AGPL`, `LGPL`) o que exijan liberar el código fuente del proyecto.
+- **Sin claves hardcodeadas**: Nunca incluir API Keys en el repositorio ni en variables de compilación de la app móvil. Toda clave AI la provee el usuario en tiempo de ejecución.
+- **Marcas registradas**: Evitar usar nombres comerciales protegidos en nombres de archivos, paquetes o títulos de la app.
+- **Entorno web raíz (`src/`)**: Mantener `src/App.tsx` como "Hello World" limpio para que el entorno web compile y ejecute sin interferir con `mobile_app/`.

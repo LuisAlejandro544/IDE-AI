@@ -22,16 +22,16 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '17'
 
       - name: Setup Gradle 8.10.2 with Cache
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '8.10.2'
 
@@ -49,7 +49,7 @@ jobs:
           cache-key: "flutter-stable-${{ runner.os }}"
 
       - name: Cache .dart_tool
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: mobile_app/.dart_tool
           key: dart-tool-${{ runner.os }}-${{ hashFiles('mobile_app/pubspec.yaml', 'mobile_app/pubspec.lock') }}
@@ -71,25 +71,26 @@ jobs:
           workspaces: "mobile_app/rust"
           prefix-key: "ambercode-rust-android-debug"
 
-      - name: Cache Cargo CLI tools (cargo-ndk & flutter_rust_bridge_codegen)
-        uses: actions/cache@v4
+      - name: Cache Cargo CLI tools (cargo-ndk, cargo-expand & flutter_rust_bridge_codegen)
+        uses: actions/cache@v5
         with:
           path: |
             ~/.cargo/bin/cargo-ndk
             ~/.cargo/bin/cargo-binstall
+            ~/.cargo/bin/cargo-expand
             ~/.cargo/bin/flutter_rust_bridge_codegen
-          key: cargo-tools-${{ runner.os }}-ndk-frb-2.13.0
+          key: cargo-tools-${{ runner.os }}-ndk-expand-frb-2.13.0
 
-      - name: Install cargo-ndk and cargo-binstall
+      - name: Install cargo-ndk, cargo-binstall and cargo-expand
         uses: taiki-e/install-action@v2
         with:
-          tool: cargo-ndk,cargo-binstall
+          tool: cargo-ndk,cargo-binstall,cargo-expand
 
       - name: Run full Debug APK build script (Flutter + Rust + NDK)
         run: bash scripts/build_debug_apk.sh
 
       - name: Upload Debug APK Artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: ambercode-debug-apk
           path: mobile_app/build/app/outputs/flutter-apk/app-debug.apk

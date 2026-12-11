@@ -16,6 +16,9 @@ use crate::workspace::{load_project_context_files, write_file, ProjectFileConten
 
 static CRYPTO_INIT: OnceCell<()> = OnceCell::new();
 
+// Se mantiene `ring` explícitamente porque compila de forma confiable con cargo-ndk en 32/64 bits
+// sin requerir CMake/NASM adicionales que exige aws-lc-sys.
+#[allow(deprecated)]
 fn ensure_rustls_provider() {
     CRYPTO_INIT.get_or_init(|| {
         let _ = rustls::crypto::ring::default_provider().install_default();
