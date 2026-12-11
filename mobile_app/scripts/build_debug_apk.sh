@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Script `build_debug_apk.sh`:
 # Orquesta la compilación completa del APK Debug (32 y 64 bits) de AmberCode IDE:
-# 1. Descarga dependencias de Flutter/Dart (`flutter pub get`).
-# 2. Genera los puentes FFI entre Rust y Dart (`flutter_rust_bridge_codegen generate`).
-# 3. Ejecuta las pruebas y verificación de Rust (`rust_unit_tests.sh`).
-# 4. Ejecuta análisis estático y pruebas en Flutter (`flutter analyze`, `flutter test`).
-# 5. Prepara Gradle Wrapper y compila el APK Debug con soporte 32/64 bits (`flutter build apk --debug`).
+# 1. Instala `flutter_rust_bridge_codegen` si no está en la caché de Cargo.
+# 2. Descarga dependencias de Flutter/Dart (`flutter pub get`).
+# 3. Genera los puentes FFI entre Rust y Dart (`flutter_rust_bridge_codegen generate`).
+# 4. Descarga crates, verifica y ejecuta las pruebas unitarias de Rust (`rust_unit_tests.sh`).
+# 5. Ejecuta análisis estático y pruebas unitarias en Flutter (`flutter analyze`, `flutter test`).
+# 6. Prepara Gradle Wrapper y compila el APK Debug con soporte 32/64 bits (`flutter build apk --debug`).
 
 set -euo pipefail
 
@@ -13,6 +14,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 cd "${APP_ROOT}"
+
+if ! command -v flutter_rust_bridge_codegen >/dev/null 2>&1; then
+  echo "==> Instalando flutter_rust_bridge_codegen 2.13.0 vía cargo-binstall"
+  cargo binstall -y --no-confirm flutter_rust_bridge_codegen@2.13.0
+fi
 
 echo "==> [1/6] Descargando dependencias de Flutter y Dart"
 flutter pub get
