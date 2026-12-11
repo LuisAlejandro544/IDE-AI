@@ -30,7 +30,7 @@ pub struct FileNode {
     pub relative_path: String,
     pub name: String,
     pub is_dir: bool,
-    pub size_bytes: u64,
+    pub size_bytes: u32,
     pub language: String,
 }
 

@@ -3,4 +3,3 @@
 rust_input: crate::api
 rust_root: rust/
 dart_output: lib/src/rust
-c_output: ios/Runner/frb_generated.h

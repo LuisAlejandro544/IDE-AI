@@ -272,7 +272,11 @@ fn collect_files_recursive(
             relative_path: rel.clone(),
             name,
             is_dir,
-            size_bytes: if is_dir { 0 } else { meta.len() },
+            size_bytes: if is_dir {
+                0
+            } else {
+                meta.len().min(u32::MAX as u64) as u32
+            },
             language: if is_dir {
                 "folder".to_string()
             } else {
