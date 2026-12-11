@@ -115,7 +115,7 @@ class _EditorScreenState extends State<EditorScreen> {
                 child: ListView.separated(
                   shrinkWrap: true,
                   itemCount: diags.length,
-                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  separatorBuilder: (_, _) => const Divider(height: 1),
                   itemBuilder: (_, i) {
                     final d = diags[i];
                     final isErr = d.severity == 'error';

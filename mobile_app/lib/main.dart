@@ -40,11 +40,6 @@ class AmberCodeApp extends StatelessWidget {
       title: 'AmberCode IDE',
       debugShowCheckedModeBanner: false,
       theme: ApothecaryTheme.buildTheme(),
-      builder: (context, child) {
-        return MaterialUiCompatibilityBridge(
-          child: child ?? const SizedBox.shrink(),
-        );
-      },
       home: HomeShell(controller: controller),
     );
   }

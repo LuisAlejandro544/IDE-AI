@@ -253,7 +253,7 @@ class _PreviewScreenState extends State<PreviewScreen> {
                         : ListView.separated(
                             padding: const EdgeInsets.all(10),
                             itemCount: c.consoleLogs.length,
-                            separatorBuilder: (_, __) =>
+                            separatorBuilder: (_, _) =>
                                 const Divider(height: 8),
                             itemBuilder: (_, idx) {
                               final entry = c.consoleLogs[idx];
