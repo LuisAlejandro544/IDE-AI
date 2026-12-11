@@ -1,8 +1,8 @@
-/// Widget `QuickSymbolBar`: Barra ergonómica de acceso rápido para programar en pantallas táctiles.
-/// Inserta con un solo toque símbolos difíciles de alcanzar en teclados móviles
-/// (`<`, `>`, `/`, `{`, `}`, `(`, `)`, `[`, `]`, `;`, `"`, `=`, indentación).
+// Widget `QuickSymbolBar`: Barra ergonómica de acceso rápido para programar en pantallas táctiles.
+// Inserta con un solo toque símbolos difíciles de alcanzar en teclados móviles
+// (`<`, `>`, `/`, `{`, `}`, `(`, `)`, `[`, `]`, `;`, `"`, `=`, indentación).
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../theme/apothecary_theme.dart';
 
 class QuickSymbolBar extends StatelessWidget {

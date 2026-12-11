@@ -1,8 +1,8 @@
-/// Pantalla 3 `AiStudioScreen`: Asistente de programación web con AI usando la API Key
-/// propia del usuario. Muestra el historial de conversación, archivos generados por la AI,
-/// vista previa emergente de código propuesto y botón directo para aplicar los cambios al proyecto.
+// Pantalla 3 `AiStudioScreen`: Asistente de programación web con AI usando la API Key
+// propia del usuario. Muestra el historial de conversación, archivos generados por la AI,
+// vista previa emergente de código propuesto y botón directo para aplicar los cambios al proyecto.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../models/ide_models.dart';
 import '../services/ide_controller.dart';
 import '../src/rust/api/models.dart';

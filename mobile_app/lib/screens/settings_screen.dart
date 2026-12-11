@@ -1,7 +1,7 @@
-/// Pantalla 5 `SettingsScreen`: Bóveda segura para configurar la API Key propia del usuario,
-/// proveedor/modelo de AI, URL base opcional y preferencias ergonómicas del editor móvil.
+// Pantalla 5 `SettingsScreen`: Bóveda segura para configurar la API Key propia del usuario,
+// proveedor/modelo de AI, URL base opcional y preferencias ergonómicas del editor móvil.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../models/ide_models.dart';
 import '../services/ide_controller.dart';
 import '../src/rust/api/models.dart';

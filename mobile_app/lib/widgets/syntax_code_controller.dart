@@ -1,8 +1,8 @@
-/// Controlador `SyntaxCodeController`: Extiende `TextEditingController` para dibujar
-/// resaltado de sintaxis en tiempo real invocando la función síncrona en Rust `highlightSourceCode`.
-/// Mapea cada `TokenKind` a los colores vibrantes de Apothecary Forge.
+// Controlador `SyntaxCodeController`: Extiende `TextEditingController` para dibujar
+// resaltado de sintaxis en tiempo real invocando la función síncrona en Rust `highlightSourceCode`.
+// Mapea cada `TokenKind` a los colores vibrantes de Apothecary Forge.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../src/rust/api/ide_api.dart';
 import '../src/rust/api/models.dart';
 import '../theme/apothecary_theme.dart';
@@ -33,7 +33,7 @@ class SyntaxCodeController extends TextEditingController {
         return ApothecaryColors.amber;
       case TokenKind.attributeName:
         return ApothecaryColors.mintClass;
-      case TokenKind.operator:
+      case TokenKind.operatorSymbol:
         return ApothecaryColors.coral;
       case TokenKind.plain:
         return ApothecaryColors.textPrimary;

@@ -1,8 +1,8 @@
-/// Shell principal `HomeShell`: Navegación modular de 5 pantallas independientes
-/// (Proyectos, Editor, AI Studio, Preview, Ajustes) para evitar interfaces amontonadas
-/// en una sola vista y mantener cada flujo limpio y táctil.
+// Shell principal `HomeShell`: Navegación modular de 5 pantallas independientes
+// (Proyectos, Editor, AI Studio, Preview, Ajustes) para evitar interfaces amontonadas
+// en una sola vista y mantener cada flujo limpio y táctil.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../services/ide_controller.dart';
 import '../theme/apothecary_theme.dart';
 import 'ai_studio_screen.dart';

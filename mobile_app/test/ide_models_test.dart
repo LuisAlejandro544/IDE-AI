@@ -1,5 +1,5 @@
-/// Pruebas unitarias en Dart para validar los modelos de configuración,
-/// preferencias del editor y pestañas de AmberCode IDE.
+// Pruebas unitarias en Dart para validar los modelos de configuración,
+// preferencias del editor y pestañas de AmberCode IDE.
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ambercode_ide/models/ide_models.dart';

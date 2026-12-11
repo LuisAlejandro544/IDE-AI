@@ -1,8 +1,8 @@
-/// Pantalla 1 `ProjectsScreen`: Centro de proyectos web de AmberCode.
-/// Muestra estadísticas rápidas, acceso directo a Ajustes/AI Key, búsqueda por nombre,
-/// tarjetas detalladas de cada proyecto y acciones para abrir en el editor, exportar a ZIP o eliminar.
+// Pantalla 1 `ProjectsScreen`: Centro de proyectos web de AmberCode.
+// Muestra estadísticas rápidas, acceso directo a Ajustes/AI Key, búsqueda por nombre,
+// tarjetas detalladas de cada proyecto y acciones para abrir en el editor, exportar a ZIP o eliminar.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../services/ide_controller.dart';
 import '../src/rust/api/models.dart';
 import '../theme/apothecary_theme.dart';

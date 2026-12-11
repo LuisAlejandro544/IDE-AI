@@ -1,10 +1,10 @@
-/// Tema visual "Apothecary Forge" para AmberCode IDE.
-/// Diseñado específicamente sin colores azules, morados ni tonos apagados.
-/// Usa carbón bosque profundo (#121614), paneles estructurales (#181E1A),
-/// acentos vibrantes en ámbar (#F5A623), esmeralda (#2ECC71), coral (#FF6B5B)
-/// y miel dorada (#E5C158), con tipografía Plus Jakarta Sans y JetBrains Mono.
+// Tema visual "Apothecary Forge" para AmberCode IDE.
+// Diseñado específicamente sin colores azules, morados ni tonos apagados.
+// Usa carbón bosque profundo (#121614), paneles estructurales (#181E1A),
+// acentos vibrantes en ámbar (#F5A623), esmeralda (#2ECC71), coral (#FF6B5B)
+// y miel dorada (#E5C158), con tipografía Plus Jakarta Sans y JetBrains Mono.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 class ApothecaryColors {

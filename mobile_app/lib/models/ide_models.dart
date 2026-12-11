@@ -1,6 +1,6 @@
-/// Modelos de datos en memoria para la interfaz Flutter de AmberCode IDE.
-/// Separa las estructuras de configuración del usuario, pestañas abiertas del editor,
-/// mensajes del chat AI y registros de la consola web.
+// Modelos de datos en memoria para la interfaz Flutter de AmberCode IDE.
+// Separa las estructuras de configuración del usuario, pestañas abiertas del editor,
+// mensajes del chat AI y registros de la consola web.
 
 import '../src/rust/api/models.dart';
 

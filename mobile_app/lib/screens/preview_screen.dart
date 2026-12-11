@@ -1,10 +1,10 @@
-/// Pantalla 4 `PreviewScreen`: Vista previa en vivo del proyecto web ejecutándose en
-/// `webview_flutter` contra el servidor HTTP local de Rust (`http://127.0.0.1:<puerto>`).
-/// Incluye selector de ancho (Móvil / Tablet / Completo) y un panel emergente/desplegable
-/// para inspeccionar la consola JavaScript (`console.log`, `warn`, `error`).
+// Pantalla 4 `PreviewScreen`: Vista previa en vivo del proyecto web ejecutándose en
+// `webview_flutter` contra el servidor HTTP local de Rust (`http://127.0.0.1:<puerto>`).
+// Incluye selector de ancho (Móvil / Tablet / Completo) y un panel emergente/desplegable
+// para inspeccionar la consola JavaScript (`console.log`, `warn`, `error`).
 
 import 'dart:convert';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import '../services/ide_controller.dart';
 import '../theme/apothecary_theme.dart';

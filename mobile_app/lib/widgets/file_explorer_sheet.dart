@@ -1,7 +1,7 @@
-/// Widget `FileExplorerSheet`: Bottom sheet modal para explorar, crear, renombrar
-/// y eliminar archivos o carpetas dentro del proyecto web activo.
+// Widget `FileExplorerSheet`: Bottom sheet modal para explorar, crear, renombrar
+// y eliminar archivos o carpetas dentro del proyecto web activo.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../services/ide_controller.dart';
 import '../src/rust/api/models.dart';
 import '../theme/apothecary_theme.dart';

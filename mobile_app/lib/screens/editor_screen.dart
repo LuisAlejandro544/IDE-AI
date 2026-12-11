@@ -1,8 +1,8 @@
-/// Pantalla 2 `EditorScreen`: Editor de código móvil con pestañas horizontales,
-/// numeración de líneas sincronizada, coloreado de sintaxis impulsado por Rust,
-/// barra de símbolos táctiles sobre el teclado y acceso por popups al explorador y diagnósticos.
+// Pantalla 2 `EditorScreen`: Editor de código móvil con pestañas horizontales,
+// numeración de líneas sincronizada, coloreado de sintaxis impulsado por Rust,
+// barra de símbolos táctiles sobre el teclado y acceso por popups al explorador y diagnósticos.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../services/ide_controller.dart';
 import '../theme/apothecary_theme.dart';
 import '../widgets/file_explorer_sheet.dart';

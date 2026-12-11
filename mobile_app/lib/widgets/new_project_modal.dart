@@ -1,7 +1,7 @@
-/// Diálogo `NewProjectModal`: Permite crear una nueva aplicación web eligiendo nombre
-/// y una de las 4 plantillas iniciales generadas por Rust.
+// Diálogo `NewProjectModal`: Permite crear una nueva aplicación web eligiendo nombre
+// y una de las 4 plantillas iniciales generadas por Rust.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../src/rust/api/models.dart';
 import '../theme/apothecary_theme.dart';
 

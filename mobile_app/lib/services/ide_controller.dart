@@ -1,12 +1,12 @@
-/// Controlador central `IdeController`: Coordina el estado global de AmberCode IDE.
-/// Conecta la interfaz Flutter con las funciones nativas de Rust (`ide_api.dart`),
-/// gestiona proyectos, pestañas de código, diagnósticos, servidor HTTP local de vista previa,
-/// consola JavaScript, exportación a ZIP y flujo de trabajo con AI.
+// Controlador central `IdeController`: Coordina el estado global de AmberCode IDE.
+// Conecta la interfaz Flutter con las funciones nativas de Rust (`ide_api.dart`),
+// gestiona proyectos, pestañas de código, diagnósticos, servidor HTTP local de vista previa,
+// consola JavaScript, exportación a ZIP y flujo de trabajo con AI.
 
 import 'dart:async';
 import 'dart:io';
 import 'package:archive/archive.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 

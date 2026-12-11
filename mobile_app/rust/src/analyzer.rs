@@ -198,7 +198,7 @@ pub fn highlight_code(source: &str, language: &str) -> Vec<TokenSpan> {
             spans.push(TokenSpan {
                 start_utf16: utf16_pos,
                 end_utf16: utf16_pos + ulen,
-                kind: TokenKind::Operator,
+                kind: TokenKind::OperatorSymbol,
             });
             utf16_pos += ulen;
             i = end;

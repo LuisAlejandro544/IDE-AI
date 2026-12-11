@@ -7,16 +7,17 @@ publish_to: 'none'
 version: 1.0.0+1
 
 environment:
-  sdk: ">=3.5.0 <4.0.0"
+  sdk: ">=3.13.0 <4.0.0"
 
 dependencies:
   flutter:
     sdk: flutter
+  material_ui: ^1.13.0
   flutter_rust_bridge: ^2.13.0
   webview_flutter: ^4.14.1
   flutter_secure_storage: ^11.1.1
   path_provider: ^2.1.6
-  google_fonts: ^8.1.0
+  google_fonts: ^9.0.0
   archive: ^4.7.0
   share_plus: ^13.3.1
 

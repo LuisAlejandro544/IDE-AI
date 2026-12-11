@@ -45,7 +45,7 @@ pub enum TokenKind {
     Comment,
     TagName,
     AttributeName,
-    Operator,
+    OperatorSymbol,
 }
 
 /// Rango UTF-16 de un token de sintaxis.

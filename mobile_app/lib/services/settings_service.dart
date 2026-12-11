@@ -1,6 +1,6 @@
-/// Servicio `SettingsService`: Persiste de forma cifrada en el dispositivo la API Key
-/// personal del usuario y sus preferencias del editor utilizando `flutter_secure_storage` v11.
-/// Ninguna clave se envía a terceros distintos al endpoint AI elegido por el propio usuario.
+// Servicio `SettingsService`: Persiste de forma cifrada en el dispositivo la API Key
+// personal del usuario y sus preferencias del editor utilizando `flutter_secure_storage` v11.
+// Ninguna clave se envía a terceros distintos al endpoint AI elegido por el propio usuario.
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../models/ide_models.dart';
