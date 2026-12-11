@@ -17,7 +17,7 @@ cd "${APP_ROOT}"
 
 if ! command -v flutter_rust_bridge_codegen >/dev/null 2>&1; then
   echo "==> Instalando flutter_rust_bridge_codegen 2.13.0 vía cargo-binstall"
-  cargo binstall -y --no-confirm flutter_rust_bridge_codegen@2.13.0
+  cargo binstall --no-confirm flutter_rust_bridge_codegen@2.13.0
 fi
 
 echo "==> [1/6] Descargando dependencias de Flutter y Dart"
