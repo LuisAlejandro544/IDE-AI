@@ -28,9 +28,9 @@ flutter.versionName=1.0.0
 flutter.versionCode=1
 EOF
 
-if [[ ! -f "${ANDROID_DIR}/gradlew" || ! -f "${ANDROID_DIR}/gradle/wrapper/gradle-wrapper.jar" ]]; then
-  echo "==> Generando Gradle Wrapper 8.10.2 en android/"
-  gradle wrapper --gradle-version 8.10.2 --project-dir "${ANDROID_DIR}"
+if [[ ! -f "${ANDROID_DIR}/gradlew" || ! -f "${ANDROID_DIR}/gradle/wrapper/gradle-wrapper.jar" ]] || ! grep -q "gradle-9.9.4-" "${ANDROID_DIR}/gradle/wrapper/gradle-wrapper.properties" 2>/dev/null; then
+  echo "==> Generando Gradle Wrapper 9.9.4 en android/"
+  gradle wrapper --gradle-version 9.9.4 --distribution-type bin --project-dir "${ANDROID_DIR}"
 fi
 
 chmod +x "${ANDROID_DIR}/gradlew"

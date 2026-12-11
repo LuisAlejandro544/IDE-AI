@@ -19,14 +19,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
     defaultConfig {
         applicationId = "com.ambercode.ide"
-        // Android 6.0 (API 23) requerido por flutter_secure_storage v11 y WebView moderno.
-        minSdk = 23
+        // Android 7.0 (API 24) requerido por Flutter 3.50.3 sin warnings, flutter_secure_storage v11 y WebView moderno.
+        minSdk = 24
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
@@ -44,6 +40,12 @@ android {
             isMinifyEnabled = false
             isShrinkResources = false
         }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
 
