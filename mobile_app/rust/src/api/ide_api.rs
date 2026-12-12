@@ -108,12 +108,40 @@ pub fn run_ai_coding_request_cmd(request: AiCodingRequest) -> Result<AiCodingRes
     execute_ai_request(request).map_err(|e| e.to_string())
 }
 
+fn panic_payload_message(err: Box<dyn std::any::Any + Send>) -> String {
+    if let Some(s) = err.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = err.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "Fallo inesperado (panic) en el hilo nativo Rust.".to_string()
+    }
+}
+
 pub fn stream_ai_coding_request_cmd(request: AiCodingRequest, sink: StreamSink<AiStreamEvent>) {
     std::thread::spawn(move || {
-        let emitter = Arc::new(move |ev: AiStreamEvent| {
-            let _ = sink.add(ev);
-        });
-        let _ = execute_ai_request_stream(request, emitter);
+        let emitter: Arc<dyn Fn(AiStreamEvent) + Send + Sync> =
+            Arc::new(move |ev: AiStreamEvent| {
+                let _ = sink.add(ev);
+            });
+        let err_emitter = Arc::clone(&emitter);
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _ = execute_ai_request_stream(request, emitter);
+        }));
+        if let Err(payload) = outcome {
+            err_emitter(AiStreamEvent {
+                kind: crate::api::models::AiStreamEventKind::Error,
+                text: format!(
+                    "Error interno del motor Rust: {}",
+                    panic_payload_message(payload)
+                ),
+                tool_name: None,
+                tool_args_summary: None,
+                tool_log: None,
+                touched_files: Vec::new(),
+                final_response: None,
+            });
+        }
     });
 }
 
@@ -130,10 +158,28 @@ pub fn resolve_ai_security_approval_stream_cmd(
     sink: StreamSink<AiStreamEvent>,
 ) {
     std::thread::spawn(move || {
-        let emitter = Arc::new(move |ev: AiStreamEvent| {
-            let _ = sink.add(ev);
-        });
-        let _ = resolve_ai_security_approval_stream(approval_id, approved, emitter);
+        let emitter: Arc<dyn Fn(AiStreamEvent) + Send + Sync> =
+            Arc::new(move |ev: AiStreamEvent| {
+                let _ = sink.add(ev);
+            });
+        let err_emitter = Arc::clone(&emitter);
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+            let _ = resolve_ai_security_approval_stream(approval_id, approved, emitter);
+        }));
+        if let Err(payload) = outcome {
+            err_emitter(AiStreamEvent {
+                kind: crate::api::models::AiStreamEventKind::Error,
+                text: format!(
+                    "Error interno del motor Rust: {}",
+                    panic_payload_message(payload)
+                ),
+                tool_name: None,
+                tool_args_summary: None,
+                tool_log: None,
+                touched_files: Vec::new(),
+                final_response: None,
+            });
+        }
     });
 }
 

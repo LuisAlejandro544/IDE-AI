@@ -130,6 +130,8 @@ pub fn proot_tmp_dir_for(files_dir: &Path) -> PathBuf {
 pub fn has_proot_binaries(native_lib_dir: &Path) -> bool {
     native_lib_dir.join("libproot.so").exists()
         && native_lib_dir.join("libproot_loader.so").exists()
+        && native_lib_dir.join("libtalloc.so").exists()
+        && native_lib_dir.join("libandroid-shmem.so").exists()
 }
 
 pub fn is_rootfs_ready(files_dir: &Path) -> bool {
@@ -1160,6 +1162,22 @@ mod tests {
         assert!(rootfs_dir_for(&tmp)
             .join("etc/apk/repositories")
             .exists());
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn has_proot_binaries_requires_talloc_and_android_shmem() {
+        let tmp = std::env::temp_dir().join(format!("amber_proot_bins_test_{}", now_ms()));
+        fs::create_dir_all(&tmp).unwrap();
+
+        fs::write(tmp.join("libproot.so"), b"elf").unwrap();
+        fs::write(tmp.join("libproot_loader.so"), b"elf").unwrap();
+        fs::write(tmp.join("libtalloc.so"), b"elf").unwrap();
+        assert!(!has_proot_binaries(&tmp));
+
+        fs::write(tmp.join("libandroid-shmem.so"), b"elf").unwrap();
+        assert!(has_proot_binaries(&tmp));
 
         let _ = fs::remove_dir_all(&tmp);
     }

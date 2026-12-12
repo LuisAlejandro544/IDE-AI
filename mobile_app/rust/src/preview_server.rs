@@ -15,6 +15,7 @@ use tokio::runtime::Runtime;
 use crate::workspace::sanitize_relative_path;
 
 static RUNTIME: OnceCell<Runtime> = OnceCell::new();
+static CRYPTO_INIT: OnceCell<()> = OnceCell::new();
 static ACTIVE_ROOT: OnceCell<Arc<RwLock<PathBuf>>> = OnceCell::new();
 static SERVER_PORT: OnceCell<u16> = OnceCell::new();
 
@@ -53,6 +54,29 @@ pub fn get_or_init_runtime() -> &'static Runtime {
             .build()
             .expect("No se pudo iniciar el runtime Tokio de AmberCode")
     })
+}
+
+/// Instala `ring` como proveedor criptográfico por defecto para `rustls`.
+#[allow(deprecated)]
+pub fn ensure_rustls_provider() {
+    CRYPTO_INIT.get_or_init(|| {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
+}
+
+/// Construye un `reqwest::Client` usando las raíces X.509 embebidas de `webpki-root-certs`.
+/// Evita `rustls-platform-verifier` en Android, que hace panic si no se inicializa vía JNI.
+pub fn build_https_client(timeout_secs: u64) -> Result<reqwest::Client> {
+    ensure_rustls_provider();
+    let mut roots = Vec::with_capacity(webpki_root_certs::TLS_SERVER_ROOT_CERTS.len());
+    for cert in webpki_root_certs::TLS_SERVER_ROOT_CERTS {
+        roots.push(reqwest::Certificate::from_der(cert.as_ref())?);
+    }
+    let client = reqwest::Client::builder()
+        .tls_certs_only(roots)
+        .timeout(std::time::Duration::from_secs(timeout_secs))
+        .build()?;
+    Ok(client)
 }
 
 /// Inicia el servidor HTTP local una sola vez y devuelve la URL base `http://127.0.0.1:<puerto>`.
@@ -196,5 +220,11 @@ mod tests {
         let out = inject_console_bridge(html);
         assert!(out.contains("__amberConsoleHooked"));
         assert!(out.ends_with("</body></html>"));
+    }
+
+    #[test]
+    fn builds_https_client_with_embedded_webpki_roots() {
+        let client = build_https_client(30);
+        assert!(client.is_ok());
     }
 }

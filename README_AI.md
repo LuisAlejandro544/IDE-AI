@@ -18,7 +18,7 @@ En lugar de limitarse a sugerir texto plano o reescribir todo el proyecto en cad
 
 ## 2. Arquitectura de Comunicación (Rust + BYOK)
 
-Todo el ciclo HTTP y de ejecución de herramientas corre de forma nativa en `mobile_app/rust/src/ai_agent.rs`:
+Todo el ciclo HTTP y de ejecución de herramientas corre de forma nativa en `mobile_app/rust/src/ai_agent.rs` usando `reqwest` + `rustls` (`ring` con raíces X.509 embebidas `webpki-root-certs`) y captura de panics en `ide_api.rs` para garantizar que cualquier error llegue a la UI:
 
 - **Almacenamiento de clave**: La API Key ingresada en `SettingsScreen` se guarda cifrada con `flutter_secure_storage` y solo se lee en memoria al enviar la solicitud.
 - **Proveedores compatibles con Streaming SSE + Tool Calling**:

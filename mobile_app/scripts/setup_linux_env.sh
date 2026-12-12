@@ -21,9 +21,11 @@ mkdir -p "${JNILIBS_DIR}/arm64-v8a" "${JNILIBS_DIR}/armeabi-v7a" "${ASSETS_LINUX
 check_cached() {
   [[ -s "${JNILIBS_DIR}/arm64-v8a/libproot.so" ]] &&
   [[ -s "${JNILIBS_DIR}/arm64-v8a/libtalloc.so" ]] &&
+  [[ -s "${JNILIBS_DIR}/arm64-v8a/libandroid-shmem.so" ]] &&
   [[ -s "${JNILIBS_DIR}/arm64-v8a/libproot_loader.so" ]] &&
   [[ -s "${JNILIBS_DIR}/armeabi-v7a/libproot.so" ]] &&
   [[ -s "${JNILIBS_DIR}/armeabi-v7a/libtalloc.so" ]] &&
+  [[ -s "${JNILIBS_DIR}/armeabi-v7a/libandroid-shmem.so" ]] &&
   [[ -s "${JNILIBS_DIR}/armeabi-v7a/libproot_loader.so" ]] &&
   [[ -s "${ASSETS_LINUX_DIR}/alpine-minirootfs-arm64.tar.gz" ]] &&
   [[ -s "${ASSETS_LINUX_DIR}/alpine-minirootfs-arm32.tar.gz" ]]
@@ -34,7 +36,7 @@ if check_cached; then
   exit 0
 fi
 
-echo "==> Descargando PRoot + talloc (ARM 64 y 32 bits) y Alpine minirootfs..."
+echo "==> Descargando PRoot + talloc + libandroid-shmem (ARM 64 y 32 bits) y Alpine minirootfs..."
 
 python3 - "${JNILIBS_DIR}" "${ASSETS_LINUX_DIR}" "${WORK_DIR}" <<'PYEOF'
 import gzip
@@ -115,12 +117,13 @@ for termux_arch, abi_dir in [("aarch64", "arm64-v8a"), ("arm", "armeabi-v7a")]:
     pkg_index = fetch_termux_packages(termux_arch)
     proot_rel = find_deb_filename(pkg_index, ["proot"])
     talloc_rel = find_deb_filename(pkg_index, ["libtalloc", "talloc"])
+    shmem_rel = find_deb_filename(pkg_index, ["libandroid-shmem"])
 
     extract_dir = os.path.join(work_dir, f"extract-{abi_dir}")
     shutil.rmtree(extract_dir, ignore_errors=True)
     os.makedirs(extract_dir, exist_ok=True)
 
-    for label, rel in [("proot", proot_rel), ("talloc", talloc_rel)]:
+    for label, rel in [("proot", proot_rel), ("talloc", talloc_rel), ("shmem", shmem_rel)]:
         deb_path = os.path.join(work_dir, f"{label}-{abi_dir}.deb")
         with open(deb_path, "wb") as f:
             f.write(fetch_bytes(f"{TERMUX_REPO}/{rel}"))
@@ -137,10 +140,15 @@ for termux_arch, abi_dir in [("aarch64", "arm64-v8a"), ("arm", "armeabi-v7a")]:
         exact_names=["libtalloc.so.2", "libtalloc.so"],
         prefixes=["libtalloc.so.2."],
     )
+    shmem_bin = find_real_file(
+        extract_dir,
+        exact_names=["libandroid-shmem.so"],
+        prefixes=["libandroid-shmem.so."],
+    )
 
-    if not proot_bin or not loader_bin or not talloc_bin:
+    if not proot_bin or not loader_bin or not talloc_bin or not shmem_bin:
         raise RuntimeError(
-            f"Faltan binarios en {abi_dir}: proot={proot_bin}, loader={loader_bin}, talloc={talloc_bin}"
+            f"Faltan binarios en {abi_dir}: proot={proot_bin}, loader={loader_bin}, talloc={talloc_bin}, shmem={shmem_bin}"
         )
 
     with open(proot_bin, "rb") as f:
@@ -154,6 +162,9 @@ for termux_arch, abi_dir in [("aarch64", "arm64-v8a"), ("arm", "armeabi-v7a")]:
     with open(os.path.join(out_abi_dir, "libtalloc.so"), "wb") as f:
         f.write(talloc_bytes)
     os.chmod(os.path.join(out_abi_dir, "libtalloc.so"), 0o755)
+
+    shutil.copy2(shmem_bin, os.path.join(out_abi_dir, "libandroid-shmem.so"))
+    os.chmod(os.path.join(out_abi_dir, "libandroid-shmem.so"), 0o755)
 
     shutil.copy2(loader_bin, os.path.join(out_abi_dir, "libproot_loader.so"))
     os.chmod(os.path.join(out_abi_dir, "libproot_loader.so"), 0o755)

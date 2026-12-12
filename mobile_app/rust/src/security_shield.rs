@@ -16,6 +16,7 @@
 
 use anyhow::Result;
 use flate2::read::GzDecoder;
+#[cfg(target_pointer_width = "64")]
 use once_cell::sync::OnceCell;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -29,17 +30,8 @@ use zip::ZipArchive;
 
 pub use crate::api::models::{SecurityFinding, SecurityScanReport, SecurityVerdict};
 use crate::linux_env::{get_linux_runtime_config, run_linux_command};
-use crate::preview_server::get_or_init_runtime;
+use crate::preview_server::{build_https_client, ensure_rustls_provider, get_or_init_runtime};
 use crate::workspace::{list_project_files, read_file};
-
-static CRYPTO_INIT: OnceCell<()> = OnceCell::new();
-
-#[allow(deprecated)]
-fn ensure_rustls_provider() {
-    CRYPTO_INIT.get_or_init(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-    });
-}
 
 fn now_ms() -> u128 {
     SystemTime::now()
@@ -719,9 +711,7 @@ pub fn check_packages_with_osv(packages: &[PackageRef]) -> Vec<SecurityFinding> 
 
     let rt = get_or_init_runtime();
     let res: Result<Vec<SecurityFinding>> = rt.block_on(async {
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(12))
-            .build()?;
+        let client = build_https_client(12)?;
 
         let resp = client
             .post("https://api.osv.dev/v1/querybatch")

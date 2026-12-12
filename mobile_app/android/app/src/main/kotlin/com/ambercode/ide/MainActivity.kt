@@ -27,12 +27,19 @@ class MainActivity : FlutterActivity() {
                         val filesDirPath = filesDir.absolutePath
                         val prootBin = File(nativeLibDir, "libproot.so")
                         val loaderBin = File(nativeLibDir, "libproot_loader.so")
+                        val tallocBin = File(nativeLibDir, "libtalloc.so")
+                        val shmemBin = File(nativeLibDir, "libandroid-shmem.so")
                         val info = mapOf(
                             "nativeLibraryDir" to nativeLibDir,
                             "filesDir" to filesDirPath,
                             "is64Bit" to Process.is64Bit(),
                             "supportedAbis" to Build.SUPPORTED_ABIS.toList(),
-                            "hasProotBinary" to (prootBin.exists() && loaderBin.exists())
+                            "hasProotBinary" to (
+                                prootBin.exists() &&
+                                    loaderBin.exists() &&
+                                    tallocBin.exists() &&
+                                    shmemBin.exists()
+                                )
                         )
                         result.success(info)
                     }

@@ -1132,7 +1132,15 @@ class IdeController extends ChangeNotifier {
         if (turnIdx >= 0 && turnIdx < historyList.length) {
           final cur = historyList[turnIdx];
           if (cur.isStreaming) {
+            final emptyEnd = cur.text.trim().isEmpty &&
+                cur.reasoningText.trim().isEmpty &&
+                cur.toolLogs.isEmpty &&
+                !cur.isError;
             historyList[turnIdx] = cur.copyWith(
+              text: emptyEnd
+                  ? 'La conexión con la AI terminó sin respuesta. Verifica tu conexión, API Key o modelo e intenta de nuevo.'
+                  : cur.text,
+              isError: emptyEnd ? true : cur.isError,
               isStreaming: false,
               clearActiveTool: true,
               clearStatusText: true,

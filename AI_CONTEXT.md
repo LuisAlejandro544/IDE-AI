@@ -26,7 +26,7 @@ La lógica crítica del IDE reside en Rust y se expone mediante `flutter_rust_br
 5. **Servidor de Vista Previa (`preview_server.rs`)**:
    - Levanta un servidor HTTP asíncrono con `tokio` en `127.0.0.1:<puerto_efímero>` con `Cache-Control: no-store` e inyección de `window.AmberConsole`.
 6. **Agente AI en Streaming (`ai_agent.rs`)**:
-   - Realiza peticiones HTTPS con `reqwest` + `rustls` (`ring`) transmitiendo SSE en tiempo real (`:streamGenerateContent?alt=sse` y `stream: true`) con un bucle multi-paso pausable de hasta 10 rondas y 10 herramientas reales para Gemini REST, **NVIDIA NIM** (`minimaxai/minimax-m3.1-flash`) y endpoints OpenAI-compatible; permite ajustar el nivel de razonamiento (`Off`, `Low`, `Medium`, `High`, `Max`) desde AI Studio y transmite el pensamiento (`ReasoningDelta` / `reasoning_text`) hacia una **pastilla colapsable** en cada respuesta.
+   - Realiza peticiones HTTPS con `reqwest` + `rustls` (`ring` + raíces `webpki-root-certs` vía `tls_certs_only` para evitar panics de `rustls-platform-verifier` en Android) transmitiendo SSE en tiempo real (`:streamGenerateContent?alt=sse` y `stream: true`) con un bucle multi-paso pausable de hasta 10 rondas y 10 herramientas reales para Gemini REST, **NVIDIA NIM** (`minimaxai/minimax-m3.1-flash`) y endpoints OpenAI-compatible; permite ajustar el nivel de razonamiento (`Off`, `Low`, `Medium`, `High`, `Max`) desde AI Studio y transmite el pensamiento (`ReasoningDelta` / `reasoning_text`) hacia una **pastilla colapsable** en cada respuesta.
 7. **Escudo Antimalware (`security_shield.rs`)**:
    - Integra Firewall de comandos, `--ignore-scripts` en cuarentena (`.ambercode_quarantine/`), consulta por lotes a **OSV.dev (`OpenSSF Malicious Packages`)** y escáner local **`yara-x`** (`64-bit`) / `aho-corasick` + `regex` (`32-bit`) sobre código fuente y paquetes `.whl`/`.tar.gz`.
 
@@ -34,7 +34,7 @@ La lógica crítica del IDE reside en Rust y se expone mediante `flutter_rust_br
 
 ## 3. Entorno Linux sin Root y Restricciones W^X de Android 10+
 
-- **Empaquetado ejecutable**: Android 10+ (`targetSdk >= 29`) impide ejecutar binarios extraídos en carpetas escribibles (`filesDir`). Por ello, `mobile_app/scripts/setup_linux_env.sh` descarga `proot` + `libtalloc` de Termux para `arm64-v8a` y `armeabi-v7a`, parchea la cadena ELF `libtalloc.so.2\0` -> `libtalloc.so\0\0\0` (misma longitud de 15 bytes para no alterar alineación de 16 KB) y los empaqueta en `jniLibs/` con `android:packaging.jniLibs.useLegacyPackaging = true`.
+- **Empaquetado ejecutable**: Android 10+ (`targetSdk >= 29`) impide ejecutar binarios extraídos en carpetas escribibles (`filesDir`). Por ello, `mobile_app/scripts/setup_linux_env.sh` descarga `proot`, `libtalloc` y `libandroid-shmem` (`libandroid-shmem.so`) de Termux para `arm64-v8a` y `armeabi-v7a`, parchea la cadena ELF `libtalloc.so.2\0` -> `libtalloc.so\0\0\0` (misma longitud de 15 bytes para no alterar alineación de 16 KB) y los empaqueta en `jniLibs/` con `android:packaging.jniLibs.useLegacyPackaging = true`.
 - **Puente Android (`MainActivity.kt`)**: Expone `MethodChannel("com.ambercode.ide/runtime")` (`getRuntimeInfo`) para informar a Rust las rutas exactas `nativeLibraryDir`, `filesDir` y arquitectura (`is64Bit`).
 
 ---

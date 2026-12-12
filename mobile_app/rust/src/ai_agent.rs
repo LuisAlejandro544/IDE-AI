@@ -35,7 +35,7 @@ use crate::linux_env::{
     list_active_terminal_sessions, run_terminal_session_for_ai, send_terminal_session_input,
     start_linux_background_server, AiTerminalStepOutcome,
 };
-use crate::preview_server::get_or_init_runtime;
+use crate::preview_server::{build_https_client, ensure_rustls_provider, get_or_init_runtime};
 use crate::security_shield::{
     inspect_code_write_security, inspect_command_firewall, preflight_and_quarantine_command,
 };
@@ -44,18 +44,8 @@ use crate::workspace::{delete_entry, list_project_files, write_file};
 
 pub type AiStreamEmitter = Arc<dyn Fn(AiStreamEvent) + Send + Sync>;
 
-static CRYPTO_INIT: OnceCell<()> = OnceCell::new();
 static PENDING_APPROVALS: OnceCell<Mutex<HashMap<String, PendingAiContinuation>>> = OnceCell::new();
 const MAX_TOOL_ROUNDS: usize = 10;
-
-// Se mantiene `ring` explícitamente porque compila de forma confiable con cargo-ndk en 32/64 bits
-// sin requerir CMake/NASM adicionales que exige aws-lc-sys.
-#[allow(deprecated)]
-fn ensure_rustls_provider() {
-    CRYPTO_INIT.get_or_init(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-    });
-}
 
 fn pending_approvals_map() -> &'static Mutex<HashMap<String, PendingAiContinuation>> {
     PENDING_APPROVALS.get_or_init(|| Mutex::new(HashMap::new()))
@@ -1146,9 +1136,7 @@ fn post_gemini_streaming_with_tokio(
 
     let rt = get_or_init_runtime();
     rt.block_on(async move {
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(120))
-            .build()?;
+        let client = build_https_client(120)?;
 
         let mut resp = client
             .post(&stream_url)
@@ -1537,9 +1525,7 @@ fn post_openai_streaming_with_tokio(
 
     let rt = get_or_init_runtime();
     rt.block_on(async move {
-        let client = reqwest::Client::builder()
-            .timeout(std::time::Duration::from_secs(120))
-            .build()?;
+        let client = build_https_client(120)?;
 
         let mut resp = client
             .post(&url)
@@ -1740,7 +1726,11 @@ fn build_final_response(
     }
 
     if reply.trim().is_empty() {
-        bail!("La API no devolvió contenido legible.");
+        if !tool_state.accumulated_reasoning.trim().is_empty() {
+            reply = "El modelo solo devolvió razonamiento sin respuesta final. Revisa la pastilla de razonamiento arriba o ajusta el nivel de esfuerzo.".to_string();
+        } else {
+            bail!("La API no devolvió contenido legible.");
+        }
     }
 
     let (explanation, proposed_files) = parse_ai_file_blocks(&reply);
@@ -2643,5 +2633,14 @@ mod tests {
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].relative_path, "index.html");
         assert!(explanation.contains("Listo."));
+    }
+
+    #[test]
+    fn build_final_response_preserves_reasoning_when_reply_is_empty() {
+        let mut state = ToolExecutionState::new();
+        state.accumulated_reasoning = "Razonamiento interno del modelo.".to_string();
+        let resp = build_final_response(state, None).unwrap();
+        assert_eq!(resp.reasoning_text, "Razonamiento interno del modelo.");
+        assert!(!resp.explanation.trim().is_empty());
     }
 }
